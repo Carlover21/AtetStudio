@@ -1,14 +1,19 @@
 # Deploy the licensing backend to a Supabase project, without the database password:
 #   .\installer\deploy_supabase.ps1 -ProjectRef <ref>          (the <ref> in https://<ref>.supabase.co)
+#   .\installer\deploy_supabase.ps1 -ProjectRef <ref> -AdminEmail you@example.com     (also makes that account a
+#                                                                                      website admin, site/admin.html)
 # Needs one `npx supabase login` beforehand: its saved access token (or $env:SUPABASE_ACCESS_TOKEN) is what the CLI
-# and the Management API calls below use. Safe to run again: the schema is skipped when the tables exist.
+# and the Management API calls below use. Safe to run again: a migration already applied is skipped.
 #
-#   1. schema     supabase/migrations/*.sql through the Management API (and recorded for a later `supabase db push`)
+#   1. schema     supabase/migrations/*.sql through the Management API, each once (recorded in
+#                 supabase_migrations.schema_migrations, so a later `supabase db push` agrees)
 #   2. secrets    supabase/keys/secrets.env (LICENSE_SIGNING_KEY)        -> supabase secrets set
-#   3. function   supabase/functions/license                             -> supabase functions deploy
+#   3. functions  every folder in supabase/functions (license, admin)   -> supabase functions deploy
 #   4. templates  supabase/templates/*.html, subjects from config.toml   -> auth email templates (code, not link)
+#   5. admin      -AdminEmail: the account that may use the website's admin page (public.admins)
 param(
   [Parameter(Mandatory = $true)][string]$ProjectRef,
+  [string]$AdminEmail = "",
   [switch]$SkipSchema, [switch]$SkipSecrets, [switch]$SkipFunction, [switch]$SkipTemplates
 )
 $ErrorActionPreference = "Stop"
@@ -67,31 +72,31 @@ function Invoke-Sql($sql) { return Invoke-Mgmt "POST" "/database/query" @{ query
 $project = Invoke-Mgmt "GET" "" $null
 Write-Host "project: $($project.name) ($ProjectRef, $($project.region), $($project.status))"
 
-# ---- 1. schema
+# ---- 1. schema: each migration once
 if (-not $SkipSchema) {
-  $present = (Invoke-Sql "select to_regclass('public.licenses') is not null as present")[0].present
-  if ($present) { Write-Host "schema: public.licenses exists already, migrations skipped" }
-  else {
-    Invoke-Sql "create schema if not exists supabase_migrations; create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);" | Out-Null
-    foreach ($m in Get-ChildItem -LiteralPath "supabase\migrations" -Filter "*.sql" | Sort-Object Name) {
-      # the query endpoint takes only a few KB per call: one statement at a time ($$ bodies kept whole)
-      $statements = @(); $buf = ""; $inBody = $false
-      foreach ($line in (Get-Content -LiteralPath $m.FullName)) {
-        $t = $line.Trim()
-        if (-not $inBody -and ($t -eq "" -or $t.StartsWith("--"))) { continue }
-        $buf += $line + "`n"
-        $n = ([regex]::Matches($line, '\$\$')).Count
-        if ($n % 2 -eq 1) { $inBody = -not $inBody }
-        if (-not $inBody -and $t.EndsWith(";")) { $statements += $buf; $buf = "" }
-      }
-      if ($buf.Trim()) { $statements += $buf }
-      Write-Host "schema: applying $($m.Name) ($($statements.Count) statements)"
-      foreach ($s in $statements) { Invoke-Sql $s | Out-Null }
-      $version, $name = $m.BaseName.Split("_", 2)
-      Invoke-Sql "insert into supabase_migrations.schema_migrations (version, name, statements) values ('$version', '$name', array[]::text[]) on conflict (version) do nothing" | Out-Null
+  Invoke-Sql "create schema if not exists supabase_migrations; create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);" | Out-Null
+  $done = @(Invoke-Sql "select version from supabase_migrations.schema_migrations" | ForEach-Object { $_.version })
+  # the first migration may predate this bookkeeping: the tables tell
+  if ((Invoke-Sql "select to_regclass('public.licenses') is not null as present")[0].present -and $done -notcontains "20261126000000") { $done += "20261126000000" }
+  foreach ($m in Get-ChildItem -LiteralPath "supabase\migrations" -Filter "*.sql" | Sort-Object Name) {
+    $version, $name = $m.BaseName.Split("_", 2)
+    if ($done -contains $version) { Write-Host "schema: $($m.Name) applied already"; continue }
+    # the query endpoint takes only a few KB per call: one statement at a time ($$ bodies kept whole)
+    $statements = @(); $buf = ""; $inBody = $false
+    foreach ($line in (Get-Content -LiteralPath $m.FullName)) {
+      $t = $line.Trim()
+      if (-not $inBody -and ($t -eq "" -or $t.StartsWith("--"))) { continue }
+      $buf += $line + "`n"
+      $n = ([regex]::Matches($line, '\$\$')).Count
+      if ($n % 2 -eq 1) { $inBody = -not $inBody }
+      if (-not $inBody -and $t.EndsWith(";")) { $statements += $buf; $buf = "" }
     }
+    if ($buf.Trim()) { $statements += $buf }
+    Write-Host "schema: applying $($m.Name) ($($statements.Count) statements)"
+    foreach ($s in $statements) { Invoke-Sql $s | Out-Null }
+    Invoke-Sql "insert into supabase_migrations.schema_migrations (version, name, statements) values ('$version', '$name', array[]::text[]) on conflict (version) do nothing" | Out-Null
   }
-  $tables = Invoke-Sql "select table_name from information_schema.tables where table_schema = 'public' and table_name in ('licenses', 'license_devices') order by 1"
+  $tables = Invoke-Sql "select table_name from information_schema.tables where table_schema = 'public' and table_name in ('licenses', 'license_devices', 'admins') order by 1"
   Write-Host "schema: tables $(($tables | ForEach-Object { $_.table_name }) -join ', ')"
 }
 
@@ -103,11 +108,13 @@ if (-not $SkipSecrets) {
   if ($LASTEXITCODE -ne 0) { throw "supabase secrets set failed" }
 }
 
-# ---- 3. function
+# ---- 3. functions: every folder under supabase/functions (they check the user's token themselves)
 if (-not $SkipFunction) {
-  Write-Host "function: deploying license"
-  & $npx --yes supabase functions deploy license "--remote=$ProjectRef" --no-verify-jwt --yes
-  if ($LASTEXITCODE -ne 0) { throw "supabase functions deploy failed" }
+  foreach ($f in Get-ChildItem -LiteralPath "supabase\functions" -Directory | Sort-Object Name) {
+    Write-Host "function: deploying $($f.Name)"
+    & $npx --yes supabase functions deploy $f.Name "--remote=$ProjectRef" --no-verify-jwt --yes
+    if ($LASTEXITCODE -ne 0) { throw "supabase functions deploy $($f.Name) failed" }
+  }
 }
 
 # ---- 4. email templates (the app's sign-up / reset flows type a code; a link cannot come back to a desktop app)
@@ -135,5 +142,14 @@ if (-not $SkipTemplates) {
   }
   $auth = Invoke-Mgmt "GET" "/config/auth" $null
   Write-Host "auth: email signup $(if ($auth.external_email_enabled) { 'on' } else { 'OFF' }), confirm email $(if ($auth.mailer_autoconfirm) { 'off (autoconfirm)' } else { 'on' }), confirmation template has code: $($auth.mailer_templates_confirmation_content -match '\{\{ \.Token \}\}'), code length: $($auth.mailer_otp_length)"
+}
+
+# ---- 5. the website's admin (public.admins; site/admin.html)
+if ($AdminEmail) {
+  $mail = $AdminEmail.Replace("'", "''")
+  $rows = Invoke-Sql "insert into public.admins (user_id, email) select id, coalesce(email, '') from auth.users where lower(email) = lower('$mail') on conflict (user_id) do nothing returning user_id"
+  $has = Invoke-Sql "select count(*) as n from public.admins a join auth.users u on u.id = a.user_id where lower(u.email) = lower('$mail')"
+  if ([int]$has[0].n -gt 0) { Write-Host "admin: $AdminEmail may use the website's admin page" }
+  else { Write-Warning "admin: no account with the email ${AdminEmail}: sign up in the app first, then run this again" }
 }
 Write-Host "done"

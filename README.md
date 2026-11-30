@@ -202,6 +202,23 @@ rehearse. Existing installations then find the new version at their next check.
 `%LOCALAPPDATA%\com.bluxtech.studio\updater.json` with `{"endpoint": "http://127.0.0.1:8777/latest.json"}` points
 the installed copy at it (Settings shows "rehearsal channel"). Delete that file afterwards.
 
+## The website (download page + admin)
+
+`site/` is a static site published by GitHub Pages (`.github/workflows/pages.yml`, on every push touching `site/`) at
+https://mathew-endreson.github.io/CreativeStudio/.
+
+- **index.html**: the landing page. Its download button asks the GitHub API for the latest release and links the
+  installer (name, size, date); without the API it leads to the releases page.
+- **admin.html**: sign in with a CreativeStudio account that is a website admin (`public.admins`,
+  `supabase/migrations/20261130000000_admins.sql`) to see every account with its license and PCs, add a user (the
+  account is confirmed at once, the password is shown once, a plan licenses them), suspend / activate, extend by a
+  year, make a new password, free a PC slot, make another admin, or delete the user (account, license and PCs). Every
+  action goes through the `admin` Edge Function (`supabase/functions/admin`), which runs with the service role and
+  checks the caller against `public.admins`; the page itself holds only the public URL and publishable key
+  (`site/config.js`).
+- First admin: `.\installer\deploy_supabase.ps1 -ProjectRef <ref> -AdminEmail you@example.com` (the account must
+  exist: sign up in the app first). The same script deploys the `admin` function and the `admins` migration.
+
 ## Install on another PC (customers)
 
 What the PC needs: Windows 10 or 11, 64-bit, about 6 GB free, internet for the first run, and 8 GB of RAM or more
