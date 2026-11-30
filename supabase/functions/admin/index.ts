@@ -16,7 +16,7 @@
  *   POST { action: "device", id, device_id }                              -> { ok }        (free a device slot)
  *   errors -> { code: "unauthenticated" | "permission-denied" | "invalid-argument" | "internal", message }
  */
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type User } from "npm:@supabase/supabase-js@2";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -70,12 +70,12 @@ async function whoCalls(req: Request) {
   return user;
 }
 
-async function allUsers() {
-  const out: Array<Record<string, unknown>> = [];
+async function allUsers(): Promise<User[]> {
+  const out: User[] = [];
   for (let page = 1; page < 50; page++) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
     if (error) throw new Fail("internal", error.message);
-    out.push(...(data.users as Array<Record<string, unknown>>));
+    out.push(...data.users);
     if (data.users.length < 200) break;
   }
   return out;
@@ -118,15 +118,15 @@ Deno.serve(async (req) => {
         for (const d of dev.data ?? []) devices.set(d.user_id, [...(devices.get(d.user_id) ?? []), { id: d.device_id, name: d.name, last_seen: d.last_seen, app_version: d.app_version }]);
         const admins = new Set((adm.data ?? []).map((a) => a.user_id));
         const rows = users.map((u) => {
-          const l = licenses.get(u.id as string);
+          const l = licenses.get(u.id);
           return {
             id: u.id,
             email: u.email ?? "",
             created_at: u.created_at,
             last_sign_in_at: u.last_sign_in_at ?? null,
             confirmed: !!u.email_confirmed_at,
-            admin: admins.has(u.id as string),
-            license: l ? { status: liveStatus(l), plan: l.plan, expires_at: l.expires_at, max_devices: l.max_devices, devices: devices.get(u.id as string) ?? [] } : null,
+            admin: admins.has(u.id),
+            license: l ? { status: liveStatus(l), plan: l.plan, expires_at: l.expires_at, max_devices: l.max_devices, devices: devices.get(u.id) ?? [] } : null,
           };
         });
         rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
