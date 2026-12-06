@@ -1,13 +1,6 @@
 @import "tailwindcss";
 @import "./theme.css";
 
-@font-face {
-  font-family: "Thmanyah";
-  src: url("/media/font/thmanyah.otf") format("opentype");
-  font-weight: 900;
-  font-display: swap;
-}
-
 /* Tailwind utilities over the theme tokens (bg-surface, text-ink-2, border-line, rounded-card, ...). */
 @theme inline {
   --color-bg: var(--bg);

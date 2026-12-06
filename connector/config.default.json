@@ -1,0 +1,37 @@
+{
+  "sketchupPort": 9876,
+  "outputFolder": "",
+  "machineFolder": "",
+  "programSourceFolder": "",
+  "machineExtensions": [
+    ".pgm"
+  ],
+  "sketchupTags": {
+    "side": "ATET_Cotes",
+    "bottom": "ATET_Bas",
+    "top": "ATET_Haut",
+    "rail": "ATET_Traverses",
+    "back": "ATET_Fond",
+    "shelf": "ATET_Etageres",
+    "door": "ATET_Portes",
+    "drawer_front": "ATET_Facades",
+    "drawer_bottom": "ATET_Tiroirs",
+    "drawer_back": "ATET_Tiroirs",
+    "plinth": "ATET_Plinthes"
+  },
+  "cadLayers": {
+    "contour": "CONTOUR",
+    "label": "TEXTE",
+    "drill_v": "PERCAGE_VERTICAL",
+    "drill_v_through": "PERCAGE_VERTICAL_DEBOUCHANT",
+    "drill_h": "PERCAGE_HORIZONTAL"
+  },
+  "allowedCadLayers": [
+    "0",
+    "CONTOUR",
+    "TEXTE",
+    "PERCAGE_VERTICAL",
+    "PERCAGE_VERTICAL_DEBOUCHANT",
+    "PERCAGE_HORIZONTAL"
+  ]
+}

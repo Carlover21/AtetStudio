@@ -61,7 +61,7 @@ function fraction(job: Job, now: number) {
 
 export function JobTiming({ job }: { job: Job }) {
   const now = useNow(job.status === "running");
-  if (job.status === "queued") return <span>waiting{job.eta_s ? `, about ${clock(job.eta_s)} once it starts` : ""}</span>;
+  if (job.status === "queued") return <span>en attente</span>;
   if (!job.started) return null;
   const ran = (job.finished ?? now) - job.started;
   if (job.status !== "running") return <span>{clock(ran)}</span>;
@@ -69,22 +69,22 @@ export function JobTiming({ job }: { job: Job }) {
   return (
     <span>
       {clock(ran)}
-      {left != null && (left > 5 ? `, about ${clock(left)} left` : ", almost done")}
+      {left != null && (left > 5 ? `, environ ${clock(left)} restant` : ", presque fini")}
     </span>
   );
 }
 
 /** Where a task stands, in plain words. */
 export function jobNote(job: Job, now: number): string {
-  if (job.status === "queued") return "Waiting to start";
-  if (job.status === "cancelling") return "Stopping";
+  if (job.status === "queued") return "En attente";
+  if (job.status === "cancelling") return "Arrêt en cours";
   if (job.status === "running") {
-    if (!job.started) return "Starting";
+    if (!job.started) return "Démarrage";
     const ran = now - job.started;
     const left = job.eta_s ? job.eta_s - ran : null;
-    return left == null ? `Working, ${clock(ran)} so far` : left > 5 ? `About ${clock(left)} left` : "Almost done";
+    return left == null ? `En cours, ${clock(ran)}` : left > 5 ? `Environ ${clock(left)} restant` : "Presque fini";
   }
-  const words: Record<string, string> = { done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted", skipped: "Skipped" };
+  const words: Record<string, string> = { done: "Terminé", failed: "Échec", cancelled: "Annulé", interrupted: "Interrompu", skipped: "Ignoré" };
   const word = words[job.status] ?? job.status;
   return job.started && job.finished ? `${word} · ${clock(job.finished - job.started)}` : word;
 }
@@ -128,10 +128,10 @@ export function ActiveJobs({ jobs, openJob }: { jobs: Job[]; openJob: (id: numbe
             <Progress value={fraction(j, now)} className="mt-2" />
           </div>
           <Button small onClick={() => openJob(j.id)}>
-            Log
+            Journal
           </Button>
           <Button small variant="danger" onClick={() => api.cancel(j.id).catch(() => {})}>
-            Cancel
+            Annuler
           </Button>
         </Card>
       ))}
@@ -147,11 +147,11 @@ export function ActivityPanel({ jobs, openJob, className }: { jobs: Job[]; openJ
   return (
     <Glass className={cx("flex flex-col overflow-hidden", className)}>
       <div className="flex items-center justify-between px-5 pt-4 pb-2">
-        <div className="text-[13px] font-semibold">Activity</div>
-        <span className="num text-[12px] text-ink-3">{active.length ? `${active.length} running` : "Idle"}</span>
+        <div className="text-[13px] font-semibold">Activité</div>
+        <span className="num text-[12px] text-ink-3">{active.length ? `${active.length} en cours` : "Au repos"}</span>
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        {jobs.length === 0 && <div className="px-3 py-6 text-center text-[12.5px] text-ink-4">Nothing has run yet.</div>}
+        {jobs.length === 0 && <div className="px-3 py-6 text-center text-[12.5px] text-ink-4">Rien n'a encore tourné.</div>}
         {active.map((j) => (
           <button key={j.id} type="button" onClick={() => openJob(j.id)} className="press block w-full rounded-[14px] px-3 py-2.5 text-left hover:bg-hover">
             <div className="truncate text-[12.5px] font-medium">{j.title}</div>
@@ -159,7 +159,7 @@ export function ActivityPanel({ jobs, openJob, className }: { jobs: Job[]; openJ
             <Progress value={fraction(j, now)} className="mt-2" />
           </button>
         ))}
-        {recent.length > 0 && active.length > 0 && <div className="px-3 pt-3 pb-1 text-[11px] font-medium text-ink-4">Earlier</div>}
+        {recent.length > 0 && active.length > 0 && <div className="px-3 pt-3 pb-1 text-[11px] font-medium text-ink-4">Plus tôt</div>}
         {recent.map((j) => (
           <button key={j.id} type="button" onClick={() => openJob(j.id)} className="press flex w-full items-center gap-2.5 rounded-[14px] px-3 py-2 text-left hover:bg-hover">
             <Dot tone={jobTone(j.status)} />
@@ -169,7 +169,7 @@ export function ActivityPanel({ jobs, openJob, className }: { jobs: Job[]; openJ
         ))}
       </div>
       <a href="#/jobs" className="press m-2 rounded-[14px] px-3 py-2 text-center text-[12.5px] font-medium text-accent-text hover:bg-hover">
-        All jobs
+        Toutes les tâches
       </a>
     </Glass>
   );
@@ -204,7 +204,7 @@ const kindClass: Record<string, string> = {
   usage: "text-ok",
   prompt: "text-ink-3",
 };
-const kindTag: Record<string, string> = { claude: "Claude", tool: "tool", result: "  ↳", error: "error", usage: "usage", prompt: "prompt", sys: "app", out: "" };
+const kindTag: Record<string, string> = { claude: "Claude", tool: "outil", result: "  ↳", error: "erreur", usage: "coût", prompt: "demande", sys: "app", out: "" };
 
 /** Live log of one job: every line already stored, then new ones as the server writes them. */
 export function LogView({ job }: { job: Job }) {
@@ -236,7 +236,7 @@ export function LogView({ job }: { job: Job }) {
       }}
       className="tc h-full overflow-auto bg-well px-4 py-3 text-[11.5px] leading-[1.6]"
     >
-      {lines.length === 0 && <div className="text-ink-3">no output yet</div>}
+      {lines.length === 0 && <div className="text-ink-3">pas encore de sortie</div>}
       {lines.map((l) => {
         const long = l.kind === "prompt" && l.text.length > 300;
         const shown = long && openPrompt !== l.seq ? l.text.slice(0, 300) + " …" : l.text;
@@ -247,7 +247,7 @@ export function LogView({ job }: { job: Job }) {
               {shown}
               {long && (
                 <button type="button" className="ml-2 text-accent-text underline" onClick={() => setOpenPrompt(openPrompt === l.seq ? null : l.seq)}>
-                  {openPrompt === l.seq ? "less" : "whole prompt"}
+                  {openPrompt === l.seq ? "moins" : "tout le texte"}
                 </button>
               )}
             </span>
@@ -269,10 +269,10 @@ export function JobsPage({ jobs, focus }: { jobs: Job[]; focus: number | null })
   const now = useNow(running > 0);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Toolbar title="Jobs" sub={running ? `${running} running · ${jobs.length} in the log` : `${jobs.length} in the log`} />
+      <Toolbar title="Tâches" sub={running ? `${running} en cours · ${jobs.length} au journal` : `${jobs.length} au journal`} />
       <div className="grid min-h-0 flex-1 grid-cols-[340px_minmax(0,1fr)] gap-[10px]">
         <Card className="min-h-0 overflow-auto p-2">
-          {jobs.length === 0 && <div className="p-4 text-ink-3">Nothing has run yet.</div>}
+          {jobs.length === 0 && <div className="p-4 text-ink-3">Rien n'a encore tourné.</div>}
           {jobs.map((j) => (
             <JobRow key={j.id} job={j} selected={job?.id === j.id} onSelect={() => setSel(j.id)} />
           ))}
@@ -290,7 +290,7 @@ export function JobsPage({ jobs, focus }: { jobs: Job[]; focus: number | null })
                 </div>
                 {isActive(job) && (
                   <Button small variant="danger" onClick={() => api.cancel(job.id).catch(() => {})}>
-                    Cancel
+                    Annuler
                   </Button>
                 )}
               </div>
@@ -303,7 +303,7 @@ export function JobsPage({ jobs, focus }: { jobs: Job[]; focus: number | null })
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-ink-3">
               <Icon name="render" size={24} className="text-ink-4" />
-              Pick a task to see its log.
+              Choisissez une tâche pour voir son journal.
             </div>
           )}
         </Card>

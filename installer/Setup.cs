@@ -1,0 +1,302 @@
+// AtetStudio-Setup.exe - installs Atet Studio for the current Windows user (no admin rights).
+// The whole app (payload.zip: engine, UI, connector, SketchUp plugin, Python and Node runtimes) is embedded.
+//   AtetStudio-Setup.exe               window
+//   AtetStudio-Setup.exe /silent       no window (log in %TEMP%\AtetStudio-setup.log)
+//   AtetStudio-Setup.exe /uninstall    remove (add /silent for no window). Projects and settings are kept.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Atet Studio - Installation")]
+[assembly: AssemblyProduct("Atet Studio")]
+[assembly: AssemblyCompany("Rayan AI Solutions")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyFileVersion("0.1.0.0")]
+
+namespace AtetStudioSetup
+{
+    static class Core
+    {
+        public const string Version = "0.1.0";
+        public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtetStudio";
+        static readonly string[] AppParts = { "engine", "ui", "connector", "runtime", "sketchup-plugin" };
+
+        public static string AppDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\AtetStudio"); } }
+        static string Roaming { get { return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); } }
+        static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Atet Studio.lnk"); } }
+        static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Atet Studio.lnk"); } }
+        public static string Exe { get { return Path.Combine(AppDir, "AtetStudio.exe"); } }
+
+        public static bool AppRunning()
+        {
+            bool created;
+            using (Mutex m = new Mutex(false, @"Local\AtetStudio.SingleInstance"))
+            {
+                try { created = m.WaitOne(0); } catch (AbandonedMutexException) { created = true; }
+                if (created) m.ReleaseMutex();
+            }
+            return !created;
+        }
+
+        public static bool IsInstalled()
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(UninstallKey)) { return k != null; }
+        }
+
+        public static List<string> SketchUpPluginDirs()
+        {
+            List<string> dirs = new List<string>();
+            string root = Path.Combine(Roaming, "SketchUp");
+            if (!Directory.Exists(root)) return dirs;
+            foreach (string d in Directory.GetDirectories(root))
+                if (Regex.IsMatch(Path.GetFileName(d), @"^SketchUp 20\d\d$")) dirs.Add(Path.Combine(d, @"SketchUp\Plugins"));
+            return dirs;
+        }
+
+        public static void Install(bool desktop, Action<string> log)
+        {
+            if (AppRunning()) throw new Exception("Fermez Atet Studio avant de l'installer ou de le mettre à jour.");
+            log("Dossier : " + AppDir);
+            Directory.CreateDirectory(AppDir);
+            foreach (string p in AppParts)
+            {
+                string d = Path.Combine(AppDir, p);
+                if (Directory.Exists(d)) Directory.Delete(d, true);           // no stale files from an older version
+            }
+
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+            {
+                if (s == null) throw new Exception("Installateur incomplet (payload manquant).");
+                using (ZipArchive zip = new ZipArchive(s, ZipArchiveMode.Read))
+                {
+                    int n = 0, total = zip.Entries.Count;
+                    string root = Path.GetFullPath(AppDir) + Path.DirectorySeparatorChar;
+                    foreach (ZipArchiveEntry e in zip.Entries)
+                    {
+                        string target = Path.GetFullPath(Path.Combine(AppDir, e.FullName));
+                        if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new Exception("Chemin invalide dans l'installateur : " + e.FullName);
+                        if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(target); continue; }
+                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        e.ExtractToFile(target, true);
+                        if (++n % 400 == 0) log("Copie des fichiers… " + (100 * n / total) + " %");
+                    }
+                }
+            }
+            log("Fichiers copiés.");
+
+            List<string> dirs = SketchUpPluginDirs();
+            if (dirs.Count == 0) log("SketchUp non trouvé : le plugin s'installera depuis Atet Studio (Réglages) une fois SketchUp ouvert une fois.");
+            foreach (string plugins in dirs)
+            {
+                Directory.CreateDirectory(Path.Combine(plugins, "atet_connect"));
+                File.Copy(Path.Combine(AppDir, @"sketchup-plugin\atet_connect.rb"), Path.Combine(plugins, "atet_connect.rb"), true);
+                File.Copy(Path.Combine(AppDir, @"sketchup-plugin\atet_connect\main.rb"), Path.Combine(plugins, @"atet_connect\main.rb"), true);
+                log("Plugin SketchUp installé : " + Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(plugins))));
+            }
+
+            string cfg = Path.Combine(Roaming, @"AtetConnect\config.json");
+            if (!File.Exists(cfg))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(cfg));
+                File.Copy(Path.Combine(AppDir, @"connector\config.default.json"), cfg);
+                log("Calques par défaut créés.");
+            }
+
+            Shortcut(StartMenuLink);
+            if (desktop) Shortcut(DesktopLink);
+            log("Raccourcis créés.");
+
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                // the uninstaller is this program built without the payload (build.ps1), shipped inside it
+                string setupCopy = Path.Combine(AppDir, "AtetStudio-Uninstall.exe");
+                k.SetValue("DisplayName", "Atet Studio");
+                k.SetValue("DisplayVersion", Version);
+                k.SetValue("Publisher", "Rayan AI Solutions");
+                k.SetValue("InstallLocation", AppDir);
+                k.SetValue("DisplayIcon", Exe);
+                k.SetValue("UninstallString", "\"" + setupCopy + "\" /uninstall");
+                k.SetValue("QuietUninstallString", "\"" + setupCopy + "\" /uninstall /silent");
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+            log("Ajouté à Paramètres › Applications.");
+        }
+
+        static void Shortcut(string path)
+        {
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            dynamic shell = Activator.CreateInstance(t);
+            dynamic lnk = shell.CreateShortcut(path);
+            lnk.TargetPath = Exe;
+            lnk.WorkingDirectory = AppDir;
+            lnk.IconLocation = Exe + ",0";
+            lnk.Description = "Atet Studio";
+            lnk.Save();
+        }
+
+        public static void Uninstall(Action<string> log)
+        {
+            if (AppRunning()) throw new Exception("Fermez Atet Studio avant de le désinstaller.");
+            foreach (string plugins in SketchUpPluginDirs())
+            {
+                string rb = Path.Combine(plugins, "atet_connect.rb");
+                string dir = Path.Combine(plugins, "atet_connect");
+                if (File.Exists(rb)) File.Delete(rb);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+            log("Plugin SketchUp retiré.");
+            foreach (string l in new[] { StartMenuLink, DesktopLink }) if (File.Exists(l)) File.Delete(l);
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+            if (Directory.Exists(AppDir))
+            {
+                string self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+                if (self.StartsWith(Path.GetFullPath(AppDir), StringComparison.OrdinalIgnoreCase))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 >nul & rmdir /s /q \"" + AppDir + "\"");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    Process.Start(psi);
+                }
+                else Directory.Delete(AppDir, true);
+            }
+            log("Atet Studio désinstallé. Vos projets (Documents\\Atet Studio) et réglages sont conservés.");
+        }
+    }
+
+    class SetupForm : Form
+    {
+        readonly bool uninstall;
+        readonly CheckBox chkDesktop = new CheckBox();
+        readonly CheckBox chkLaunch = new CheckBox();
+        readonly TextBox logBox = new TextBox();
+        readonly Button btnGo = new Button();
+        readonly Button btnClose = new Button();
+
+        public SetupForm(bool uninstall)
+        {
+            this.uninstall = uninstall;
+            Text = uninstall ? "Désinstaller Atet Studio" : "Installation d'Atet Studio " + Core.Version;
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(560, 420);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
+
+            Label title = new Label();
+            title.Text = "Atet Studio";
+            title.Font = new Font("Segoe UI Semibold", 16f);
+            title.SetBounds(20, 16, 520, 34);
+            Label desc = new Label();
+            desc.Text = uninstall
+                ? "Retire l'application et le plugin SketchUp. Vos projets et réglages sont conservés."
+                : "Concevez les meubles avec Claude, dessinez-les dans SketchUp, préparez les DXF pour 2020 et envoyez les programmes vérifiés à la machine.";
+            desc.SetBounds(20, 54, 520, 44);
+
+            chkDesktop.Text = "Créer un raccourci sur le Bureau";
+            chkDesktop.Checked = true;
+            chkDesktop.SetBounds(20, 104, 520, 24);
+            chkLaunch.Text = "Lancer Atet Studio à la fin";
+            chkLaunch.Checked = true;
+            chkLaunch.SetBounds(20, 130, 520, 24);
+            chkDesktop.Visible = chkLaunch.Visible = !uninstall;
+
+            logBox.Multiline = true;
+            logBox.ReadOnly = true;
+            logBox.ScrollBars = ScrollBars.Vertical;
+            logBox.BackColor = Color.White;
+            logBox.SetBounds(20, uninstall ? 106 : 164, 520, uninstall ? 252 : 194);
+
+            btnGo.Text = uninstall ? "Désinstaller" : (Core.IsInstalled() ? "Mettre à jour" : "Installer");
+            btnGo.SetBounds(330, 372, 100, 32);
+            btnGo.Click += delegate { Run(); };
+            btnClose.Text = "Fermer";
+            btnClose.SetBounds(440, 372, 100, 32);
+            btnClose.Click += delegate { Close(); };
+            AcceptButton = btnGo;
+            Controls.AddRange(new Control[] { title, desc, chkDesktop, chkLaunch, logBox, btnGo, btnClose });
+        }
+
+        void Log(string line)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action<string>(Log), line); return; }
+            logBox.AppendText(line + Environment.NewLine);
+        }
+
+        void Run()
+        {
+            btnGo.Enabled = btnClose.Enabled = false;
+            UseWaitCursor = true;
+            bool desktop = chkDesktop.Checked, launch = chkLaunch.Checked;
+            Thread t = new Thread(delegate ()
+            {
+                string err = null;
+                try
+                {
+                    if (uninstall) Core.Uninstall(Log);
+                    else Core.Install(desktop, Log);
+                }
+                catch (Exception e) { err = e.Message; }
+                BeginInvoke(new Action(delegate
+                {
+                    UseWaitCursor = false;
+                    btnClose.Enabled = true;
+                    if (err != null) { Log("ERREUR : " + err); btnGo.Enabled = true; return; }
+                    Log("Terminé.");
+                    btnGo.Visible = false;
+                    btnClose.Text = "Terminer";
+                    if (!uninstall && launch) { Process.Start(new ProcessStartInfo(Core.Exe) { UseShellExecute = true }); Close(); }
+                }));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            bool silent = false;
+            // AtetStudio-Uninstall.exe (this program built without the payload) always uninstalls
+            bool uninstall = Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("Uninstall", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (string a in args)
+            {
+                string x = a.ToLowerInvariant().TrimStart('/', '-');
+                if (x == "silent" || x == "s") silent = true;
+                else if (x == "uninstall" || x == "u") uninstall = true;
+            }
+            if (silent)
+            {
+                StringBuilder sb = new StringBuilder();
+                Action<string> log = delegate (string l) { sb.AppendLine(l); };
+                int code = 0;
+                try
+                {
+                    if (uninstall) Core.Uninstall(log); else Core.Install(true, log);
+                    log("OK");
+                }
+                catch (Exception e) { log("ERREUR : " + e); code = 1; }
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "AtetStudio-setup.log"), sb.ToString(), Encoding.UTF8);
+                return code;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (uninstall && MessageBox.Show("Désinstaller Atet Studio de ce poste ?\n(Vos projets sont conservés.)", "Atet Studio", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return 0;
+            Application.Run(new SetupForm(uninstall));
+            return 0;
+        }
+    }
+}

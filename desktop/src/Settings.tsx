@@ -1,15 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, errText, type AppInfo, type EnvCheck, type Library, type Settings as SettingsT } from "./api";
-import { authError, deactivate, signOut } from "./auth";
-import BrandEditor from "./BrandSettings";
+import { api, errText, type AppInfo, type Atelier, type Settings as SettingsT } from "./api";
 import { PRODUCT_NAME } from "./brand";
 import { useDevMode } from "./devmode";
 import Setup from "./Setup";
 import { Button, Card, cx, ErrorNote, field, Status, Toggle, Toolbar } from "./ui";
-import Updates from "./Updates";
-import type { UpdateCheck } from "./updater";
 
-/** One group of settings: a rounded section with a title and rows, as in System Settings. */
+/** One group of settings: a rounded section with a title and rows. */
 function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
     <Card className="overflow-hidden">
@@ -36,79 +32,175 @@ export function Row({ label, hint, children }: { label: string; hint?: string; c
 
 const input = field;
 const MODELS = [
-  { id: "", label: "Default (recommended)" },
-  { id: "opus", label: "Opus — best quality" },
-  { id: "sonnet", label: "Sonnet — faster and cheaper" },
-  { id: "haiku", label: "Haiku — fastest" },
+  { id: "", label: "Par défaut (recommandé)" },
+  { id: "opus", label: "Opus — meilleure qualité" },
+  { id: "sonnet", label: "Sonnet — plus rapide, moins cher" },
+  { id: "haiku", label: "Haiku — le plus rapide" },
 ];
 const EFFORTS = [
-  { id: "", label: "Default" },
-  { id: "low", label: "Low — quick passes" },
-  { id: "medium", label: "Medium" },
-  { id: "high", label: "High — more careful" },
-  { id: "xhigh", label: "Very high" },
-  { id: "max", label: "Maximum — slowest, costs the most" },
+  { id: "", label: "Par défaut" },
+  { id: "low", label: "Faible — rapide" },
+  { id: "medium", label: "Moyen" },
+  { id: "high", label: "Élevé — plus soigné" },
+  { id: "xhigh", label: "Très élevé" },
+  { id: "max", label: "Maximum — le plus lent et le plus cher" },
+];
+const TAG_LABEL: Record<string, string> = {
+  side: "Côtés",
+  bottom: "Bas",
+  top: "Haut",
+  back: "Fond",
+  shelf: "Étagères",
+  door: "Portes",
+  drawer_front: "Façades de tiroir",
+  plinth: "Plinthes",
+};
+
+function FolderRow({ label, hint, value, onSave }: { label: string; hint: string; value: string; onSave: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <Row label={label} hint={hint}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className={cx(input, "min-w-[300px] flex-1")} value={v} placeholder="\\PC-MACHINE\Programmes" onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v.trim())} />
+        <Button small icon="folder" onClick={() => api.pick("folder", v).then((p) => p && (setV(p), onSave(p)))}>
+          Choisir…
+        </Button>
+        {value && (
+          <Button small variant="ghost" onClick={() => api.reveal(value).catch(() => {})}>
+            Ouvrir
+          </Button>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+const LAYER_ROWS: [keyof Atelier["cadLayers"], string, string][] = [
+  ["contour", "Calque des contours", "Contour des panneaux (détourage)."],
+  ["drill_v", "Perçage vertical", "Tourillons, taquets, cuvettes de charnière : cercles au diamètre du trou, profondeur en épaisseur DXF."],
+  ["drill_v_through", "Perçage vertical débouchant", "Trous de vis qui traversent le côté."],
+  ["drill_h", "Perçage horizontal", "Perçages dans les chants (vis et tourillons des bas et hauts)."],
+  ["label", "Calque des textes", "Nom et dimensions de chaque panneau."],
 ];
 
-export default function Settings({ info, reloadApp, update }: { info: AppInfo; reloadApp: () => void; update?: UpdateCheck | null }) {
+function AtelierLayers({ at, save }: { at: Atelier; save: (p: Partial<Atelier>) => void }) {
+  const [allowed, setAllowed] = useState(at.allowedCadLayers.join("\n"));
+  useEffect(() => setAllowed(at.allowedCadLayers.join("\n")), [at.allowedCadLayers]);
+  return (
+    <>
+      {LAYER_ROWS.map(([k, label, hint]) => (
+        <Row key={k} label={label} hint={hint}>
+          <input className={cx(input, "w-[300px] font-mono")} defaultValue={at.cadLayers[k]} onBlur={(e) => e.target.value.trim() !== at.cadLayers[k] && save({ cadLayers: { ...at.cadLayers, [k]: e.target.value } })} />
+        </Row>
+      ))}
+      <Row label="Calques autorisés" hint="Un par ligne. Tout autre calque dans un DXF est signalé avant 2020 CAM (perçages, rainures… à ajouter ici).">
+        <textarea className={cx(input, "h-[120px] w-[320px] font-mono")} value={allowed} onChange={(e) => setAllowed(e.target.value)} />
+        <div className="mt-2">
+          <Button
+            small
+            onClick={() =>
+              save({
+                allowedCadLayers: allowed
+                  .split(/\r?\n/)
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+              })
+            }
+            disabled={allowed === at.allowedCadLayers.join("\n")}
+          >
+            Enregistrer la liste
+          </Button>
+        </div>
+      </Row>
+      <Row label="Balises SketchUp" hint="Chaque type de panneau est rangé sous sa balise dans SketchUp.">
+        <div className="grid grid-cols-2 gap-2">
+          {Object.entries(at.sketchupTags).map(([k, v]) => (
+            <label key={k} className="flex items-center gap-2 text-[12px] text-ink-3">
+              <span className="w-[110px] shrink-0">{TAG_LABEL[k] ?? k}</span>
+              <input className={cx(input, "min-w-0 flex-1 font-mono")} defaultValue={v} onBlur={(e) => e.target.value.trim() !== v && save({ sketchupTags: { ...at.sketchupTags, [k]: e.target.value } })} />
+            </label>
+          ))}
+        </div>
+      </Row>
+    </>
+  );
+}
+
+export default function Settings({ info, reloadApp }: { info: AppInfo; reloadApp: () => void }) {
   const [s, setS] = useState<SettingsT | null>(null);
-  const [env, setEnv] = useState<EnvCheck | null>(null);
-  const [lib, setLib] = useState<Library | null>(null);
+  const [at, setAt] = useState<Atelier | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
   const [dev, setDev] = useDevMode();
   useEffect(() => {
     api.settings().then(setS).catch((e) => setErr(errText(e)));
-    api.environment().then(setEnv).catch(() => {});
-    api.library().then(setLib).catch(() => {});
+    api.atelier().then(setAt).catch((e) => setErr(errText(e)));
   }, []);
+  const flash = (what: string) => {
+    setSaved(what);
+    setErr(null);
+    setTimeout(() => setSaved(null), 1500);
+  };
   const save = (patch: Partial<SettingsT>, what?: string) =>
     api
       .saveSettings(patch as any)
       .then((x) => {
         setS(x);
-        setSaved(what ?? Object.keys(patch).join(", "));
-        setTimeout(() => setSaved(null), 1500);
+        flash(what ?? Object.keys(patch).join(", "));
         reloadApp();
       })
       .catch((e) => setErr(errText(e)));
-  if (!s) return <div className="p-2 text-ink-3">Loading…</div>;
-  const lic = info.license;
-  const codexOk = env?.items.find((i) => i.id === "codex")?.ok ?? false;
+  const saveAt = (patch: Partial<Atelier>) =>
+    api
+      .saveAtelier(patch)
+      .then((x) => (setAt(x), flash("les calques")))
+      .catch((e) => setErr(errText(e)));
+  if (!s) return <div className="p-2 text-ink-3">Chargement…</div>;
   const knownModel = MODELS.some((m) => m.id === (s.model ?? ""));
-  const claudeReady = s.runner === "sdk" ? s.has_api_key : !!info.tools.claude;
+  const claudeReady = s.runner === "desktop" ? true : s.runner === "sdk" ? s.has_api_key : !!info.tools.claude;
 
   return (
     <div className="mx-auto max-w-[980px]">
-      <Toolbar title="Settings" sub="How Claude works for you, what the ads use, and where your work lives.">
-        {saved && <Status tone="ok">Saved {saved}</Status>}
+      <Toolbar title="Réglages" sub="Comment Claude travaille, les dossiers et les calques de l'atelier.">
+        {saved && <Status tone="ok">Enregistré : {saved}</Status>}
       </Toolbar>
-      {err && <ErrorNote>{err}</ErrorNote>}
+      {err && (
+        <div className="mb-[10px]">
+          <ErrorNote>{err}</ErrorNote>
+        </div>
+      )}
       <div className="space-y-[10px]">
-        {/* 1. Claude */}
-        <Section title="Claude" sub="Claude plans each ad: the captions, the graphics and the timing. Every run is billed to the account chosen here.">
-          <Row label="Runner" hint="Which Claude account does the work.">
+        <Section title="Claude" sub="Claude dessine les meubles, prépare les DXF et vérifie les calques. Chaque demande est facturée au compte choisi ici.">
+          <Row label="Compte utilisé" hint="Quel compte Claude fait le travail.">
             <label className="flex items-start gap-2.5 py-1">
-              <input type="radio" className="mt-1" checked={s.runner === "sdk"} onChange={() => save({ runner: "sdk" }, "runner")} />
+              <input type="radio" className="mt-1" checked={s.runner === "desktop"} onChange={() => save({ runner: "desktop" }, "le compte")} />
               <span>
-                <span className="font-medium">Anthropic API key</span> <span className="text-[12px] text-ink-4">recommended</span>
-                <span className="block text-[12px] text-ink-3">Your own Anthropic account, billed per run. Works on any PC.</span>
+                <span className="font-medium">Claude Desktop (abonnement)</span> <span className="text-[12px] text-ink-4">recommandé</span>
+                <span className="block text-[12px] text-ink-3">La conversation se fait dans Claude Desktop avec l'extension Atet Connect. Aucune clé API ; les résultats apparaissent ici.</span>
               </span>
             </label>
             <label className="flex items-start gap-2.5 py-1">
-              <input type="radio" className="mt-1" checked={s.runner === "cli"} onChange={() => save({ runner: "cli" }, "runner")} />
+              <input type="radio" className="mt-1" checked={s.runner === "sdk"} onChange={() => save({ runner: "sdk" }, "le compte")} />
               <span>
-                <span className="font-medium">Claude Code login</span>
-                {!info.tools.claude && <span className="ml-2 text-[12px] text-warn">not installed on this PC</span>}
-                <span className="block text-[12px] text-ink-3">The Claude Code app signed in on this computer. For the owner's machine only.</span>
+                <span className="font-medium">Clé API Anthropic</span> <span className="text-[12px] text-ink-4">chat dans Atet Studio</span>
+                <span className="block text-[12px] text-ink-3">Le compte Anthropic de l'atelier, facturé à l'usage. Fonctionne sur tous les postes.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 py-1">
+              <input type="radio" className="mt-1" checked={s.runner === "cli"} onChange={() => save({ runner: "cli" }, "le compte")} />
+              <span>
+                <span className="font-medium">Connexion Claude Code de ce PC</span>
+                {!info.tools.claude && <span className="ml-2 text-[12px] text-warn">Claude Code introuvable</span>}
+                <span className="block text-[12px] text-ink-3">Claude Code installé et connecté sur cet ordinateur. Pour les essais du développeur uniquement.</span>
               </span>
             </label>
           </Row>
-          <Row label="Anthropic API key" hint="Stored encrypted on this computer and never shown again. Get one at console.anthropic.com.">
+          <Row label="Clé API Anthropic" hint="Chiffrée sur cet ordinateur et jamais réaffichée. À créer sur console.anthropic.com.">
             <div className="flex flex-wrap items-center gap-2">
-              <Status tone={s.has_api_key ? "ok" : s.runner === "sdk" ? "warn" : "neutral"}>{s.has_api_key ? (s.api_key_source === "env" ? "A key is set on this PC" : "A key is saved") : "No key yet"}</Status>
-              <input type="password" placeholder={s.has_api_key ? "Paste a new key to replace it" : "sk-ant-…"} value={key} onChange={(e) => setKey(e.target.value)} className={cx(input, "w-[320px]")} aria-label="Anthropic API key" />
+              <Status tone={s.has_api_key ? "ok" : s.runner === "sdk" ? "warn" : "neutral"}>{s.has_api_key ? (s.api_key_source === "env" ? "Clé définie sur ce PC" : "Clé enregistrée") : "Pas de clé"}</Status>
+              <input type="password" placeholder={s.has_api_key ? "Collez une nouvelle clé pour la remplacer" : "sk-ant-…"} value={key} onChange={(e) => setKey(e.target.value)} className={cx(input, "w-[320px]")} aria-label="Clé API Anthropic" />
               <Button
                 small
                 onClick={() =>
@@ -117,51 +209,38 @@ export default function Settings({ info, reloadApp, update }: { info: AppInfo; r
                     .then((x) => {
                       setS(x);
                       setKey("");
-                      setSaved("the API key");
-                      setTimeout(() => setSaved(null), 1500);
+                      flash("la clé API");
                       reloadApp();
                     })
                     .catch((e) => setErr(errText(e)))
                 }
                 disabled={!key.trim()}
               >
-                {s.has_api_key ? "Replace key" : "Save key"}
+                {s.has_api_key ? "Remplacer" : "Enregistrer"}
               </Button>
               {s.api_key_source === "settings" && (
-                <Button
-                  small
-                  variant="danger"
-                  onClick={() =>
-                    api
-                      .setApiKey("")
-                      .then((x) => {
-                        setS(x);
-                        reloadApp();
-                      })
-                      .catch((e) => setErr(errText(e)))
-                  }
-                >
-                  Remove
+                <Button small variant="danger" onClick={() => api.setApiKey("").then((x) => (setS(x), reloadApp())).catch((e) => setErr(errText(e)))}>
+                  Supprimer
                 </Button>
               )}
             </div>
-            {!claudeReady && <div className="mt-1.5 text-[12px] text-warn">{s.runner === "sdk" ? "No edit can start until a key is saved." : "Claude Code is not installed on this PC: choose the API key runner, or install and sign in to Claude Code."}</div>}
+            {!claudeReady && <div className="mt-1.5 text-[12px] text-warn">{s.runner === "sdk" ? "Aucune demande à Claude n'est possible sans clé." : "Claude Code n'est pas installé : choisissez la clé API."}</div>}
           </Row>
-          <Row label="Model" hint="Which Claude model plans the ads. The default follows the runner's current best.">
+          <Row label="Modèle" hint="Le modèle Claude utilisé. Le choix par défaut suit le meilleur modèle actuel.">
             <div className="flex flex-wrap items-center gap-2">
-              <select className={input} value={knownModel ? (s.model ?? "") : "custom"} onChange={(e) => save({ model: e.target.value === "custom" ? (s.model ?? "") : e.target.value || null }, "model")}>
+              <select className={input} value={knownModel ? (s.model ?? "") : "custom"} onChange={(e) => save({ model: e.target.value === "custom" ? (s.model ?? "") : e.target.value || null }, "le modèle")}>
                 {MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>
                 ))}
-                <option value="custom">Other (type a model name)</option>
+                <option value="custom">Autre (nom du modèle)</option>
               </select>
-              {!knownModel && <input className={cx(input, "w-[240px]")} placeholder="model name" defaultValue={s.model ?? ""} onBlur={(e) => save({ model: e.target.value.trim() || null }, "model")} aria-label="Model name" />}
+              {!knownModel && <input className={cx(input, "w-[240px]")} placeholder="nom du modèle" defaultValue={s.model ?? ""} onBlur={(e) => save({ model: e.target.value.trim() || null }, "le modèle")} aria-label="Nom du modèle" />}
             </div>
           </Row>
-          <Row label="Effort" hint="How hard Claude thinks at each step. Higher is slower and costs more; the default is right for most ads.">
-            <select className={input} value={s.effort ?? ""} onChange={(e) => save({ effort: (e.target.value || null) as any }, "effort")}>
+          <Row label="Réflexion" hint="Plus élevé = plus soigné, plus lent et plus cher.">
+            <select className={input} value={s.effort ?? ""} onChange={(e) => save({ effort: (e.target.value || null) as any }, "la réflexion")}>
               {EFFORTS.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.label}
@@ -169,141 +248,56 @@ export default function Settings({ info, reloadApp, update }: { info: AppInfo; r
               ))}
             </select>
           </Row>
-          <Row label="Spending limit per run" hint="A run stops when it reaches this amount (API key runner). A typical ad costs 3 to 5 dollars.">
+          <Row label="Plafond par demande" hint="Une demande s'arrête à ce montant (clé API).">
             <label className="flex items-center gap-1.5">
-              $<input type="number" step="0.5" min={0.5} max={50} className={cx(input, "num w-[100px]")} defaultValue={s.max_budget_usd} onBlur={(e) => save({ max_budget_usd: Number(e.target.value) }, "the spending limit")} aria-label="Spending limit per run in dollars" />
+              <input type="number" step="0.5" min={0.1} max={50} className={cx(input, "num w-[100px]")} defaultValue={s.max_budget_usd} onBlur={(e) => save({ max_budget_usd: Number(e.target.value) }, "le plafond")} aria-label="Plafond par demande en dollars" />$
             </label>
           </Row>
-          <Row label="Maximum turns per run" hint="How many steps one run may take before it stops. Raise it only if runs stop early.">
-            <input type="number" min={10} max={500} className={cx(input, "num w-[100px]")} defaultValue={s.max_turns} onBlur={(e) => save({ max_turns: Number(e.target.value) }, "the turns")} aria-label="Maximum turns per run" />
-          </Row>
-          <Row label="Claude runs at once" hint="How many ads Claude may plan in parallel. More is faster when you build several ads; each run is billed on its own.">
-            <input type="number" min={1} max={4} className={cx(input, "num w-[100px]")} defaultValue={s.limits.claude} onBlur={(e) => save({ limits: { ...s.limits, claude: Number(e.target.value) } }, "Claude runs at once")} aria-label="Claude runs at once" />
+          <Row label="Étapes maximum par demande" hint="À augmenter seulement si les demandes s'arrêtent trop tôt.">
+            <input type="number" min={5} max={300} className={cx(input, "num w-[100px]")} defaultValue={s.max_turns} onBlur={(e) => save({ max_turns: Number(e.target.value) }, "les étapes")} aria-label="Étapes maximum" />
           </Row>
         </Section>
 
-        {/* 2. GPT image generation */}
-        <Section title="GPT image generation" sub="When an ad needs a picture the library does not have, GPT can draw it in the house style through your ChatGPT app.">
-          <Row label="Availability" hint="Drawing needs the ChatGPT desktop app with Codex on this PC.">
-            {env ? <Status tone={codexOk ? "ok" : "warn"}>{codexOk ? "Available on this PC" : "Not available on this PC: pictures come from the library and your uploads only"}</Status> : <span className="text-ink-3">Checking…</span>}
+        <Section title="Atelier" sub="Les dossiers de 2020 CAM et de la machine, et la liaison avec SketchUp.">
+          <FolderRow label="Programmes 2020 CAM" hint="Le dossier où 2020 CAM enregistre les .pgm. Seuls ces fichiers peuvent partir vers la machine." value={s.cam_folder} onSave={(v) => save({ cam_folder: v }, "le dossier 2020 CAM")} />
+          <FolderRow label="Exports Base CAD (2020 CAM)" hint="Le dossier Exports de Base CAD, d'où 2020 CAM importe les listes de débit et les DXF. Vide = Bureau\Base CAD V7\Exports." value={s.cad_export_folder} onSave={(v) => save({ cad_export_folder: v }, "le dossier Exports")} />
+          <FolderRow label="Dossier de la machine CNC" hint="Le dossier partagé du PC de la machine." value={s.machine_folder} onSave={(v) => save({ machine_folder: v }, "le dossier machine")} />
+          <Row label="Port SketchUp" hint="À changer seulement si un autre logiciel utilise le port 9876.">
+            <input type="number" min={1024} max={65535} className={cx(input, "num w-[100px]")} defaultValue={s.sketchup_port} onBlur={(e) => save({ sketchup_port: Number(e.target.value) }, "le port")} aria-label="Port SketchUp" />
           </Row>
-          <Row label="Drawings per run" hint="The most new pictures one run may ask for, and only when you tick “Draw missing pictures” on the build. Each drawing spends your ChatGPT image allowance.">
-            <input type="number" min={0} max={10} className={cx(input, "num w-[100px]")} defaultValue={s.gpt_cap} onBlur={(e) => save({ gpt_cap: Number(e.target.value) }, "drawings per run")} aria-label="Drawings per run" />
-          </Row>
-        </Section>
-
-        {/* 2b. Brand: the colours GPT draws in */}
-        <Section title="Brand" sub="The colours GPT draws new pictures in, for this PC's library. Pick a preset or your own colours: the drawing rules, the reference pictures and the colour lock follow, and the choice stays on this PC with the library.">
-          <BrandEditor />
-        </Section>
-
-        {/* 3. Production */}
-        <Section title="Production" sub="What happens when an ad is built.">
-          <Row label="Render right after the check" hint="On: the finished video is rendered as soon as the check passes. Off: look at the snapshots first, then press Render.">
-            <Toggle on={s.auto_render} onChange={(v) => save({ auto_render: v }, "render after the check")} label="Render right after the check" />
-          </Row>
-          <Row label="Finished ads" hint="Where the videos go.">
-            <span className="text-[13px] text-ink-2">Each project writes its finished ads to its own Ads folder; a fresh edit writes next to its footage, in Edited Ads.</span>
+          <Row label="Dossier des projets">
+            <Button small icon="folder" onClick={() => api.reveal(info.workspace)}>
+              Ouvrir dans l'Explorateur
+            </Button>
           </Row>
         </Section>
 
-        {/* 4. Performance */}
-        <Section title="Performance" sub="How much this PC does at once. Cut-outs and renders use every core; one at a time is right for most PCs.">
-          <Row label="Cut-outs and renders at once" hint="Heavy work. Raise it only on a PC with many cores and plenty of memory.">
-            <input type="number" min={1} max={4} className={cx(input, "num w-[100px]")} defaultValue={s.limits.heavy} onBlur={(e) => save({ limits: { ...s.limits, heavy: Number(e.target.value) } }, "heavy jobs at once")} aria-label="Cut-outs and renders at once" />
-          </Row>
-          <Row label="Light tasks at once" hint="Transcriptions, checks, picture preparation.">
-            <input type="number" min={1} max={4} className={cx(input, "num w-[100px]")} defaultValue={s.limits.light} onBlur={(e) => save({ limits: { ...s.limits, light: Number(e.target.value) } }, "light jobs at once")} aria-label="Light tasks at once" />
-          </Row>
+        <Section title="Calques et balises" sub="Les noms utilisés par l'atelier. Partagés avec le connecteur Claude Desktop s'il est installé.">
+          {at ? <AtelierLayers at={at} save={saveAt} /> : <div className="p-3 text-ink-3">Chargement…</div>}
         </Section>
 
-        {/* 5. Asset library */}
-        <Section title="Asset library" sub="The pictures the ads can show in front of the speaker: the library of this PC, plus the pictures you add to each project.">
-          <Row label="Picture library" hint="Pictures every ad may use, matched to what the speaker says. The app ships none: you add them in Library.">
-            <div className="flex flex-wrap items-center gap-3">
-              <Status tone={lib?.counts?.pictures ? "ok" : "neutral"}>{lib ? (lib.counts?.pictures ? `${lib.counts.pictures} picture${lib.counts.pictures === 1 ? "" : "s"}` : "No pictures yet") : "…"}</Status>
-              <Button small icon="images" onClick={() => (location.hash = "#/library")}>
-                Open Library
-              </Button>
-            </div>
-          </Row>
-          <Row label="A project's own pictures" hint="Product packshots, offer photos, illustrations: PNG, WebP or JPEG. They stay with the project across updates.">
-            <span className="text-[13px] text-ink-2">Add them in a project's Pictures tab, or pick a folder of pictures when you start a fresh edit. Each picture is cut out, prepared and tagged with the words that call it.</span>
-          </Row>
-        </Section>
-
-        {/* 6. Projects */}
-        <Section title="Projects" sub="Projects, cut-outs and renders are kept in your Documents, outside the app, so an update never touches them.">
-          <Row label="Projects folder">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button small icon="folder" onClick={() => api.reveal(info.workspace)}>
-                Open in Explorer
-              </Button>
-              <Button small icon="plus" onClick={() => (location.hash = "#/new")}>
-                New project
-              </Button>
-            </div>
-          </Row>
-        </Section>
-
-        {/* Updates */}
-        <Section title="Updates" sub="New versions come from the release channel. The app only checks; you decide when to download and install, and a running task is never cut short.">
-          <Updates version={info.version} settings={s} save={save} initial={update} />
-        </Section>
-
-        {/* 7. Application */}
         <Section title="Application">
-          <Row label="Account and license">
-            {lic.licensing ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-[13px]">{lic.email}</span>
-                <Status tone={lic.ok ? "ok" : "bad"}>
-                  <span className="capitalize">{lic.plan}</span> · {lic.reason === "active" ? "active" : lic.reason}
-                </Status>
-                {lic.offline_until && <span className="num text-[12px] text-ink-3">works offline until {new Date(lic.offline_until * 1000).toLocaleDateString()}</span>}
-                <Button small variant="ghost" onClick={() => signOut().then(reloadApp)}>
-                  Sign out
-                </Button>
-                {lic.status && (
-                  <Button
-                    small
-                    variant="ghost"
-                    onClick={() => {
-                      if (!confirm("Free this device's slot on your license? You will activate it again before the next ad.")) return;
-                      deactivate(info)
-                        .then(reloadApp)
-                        .catch((e) => setErr(authError(e)));
-                    }}
-                  >
-                    Free this device
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <Status>Licensing off (development)</Status>
-            )}
-          </Row>
           <Row label="Version">
             <span className="num text-[13px]">
               {PRODUCT_NAME} v{info.version}
             </span>
-            {info.mode === "dev" && <span className="ml-2 text-[12px] text-ink-4">development</span>}
+            {info.mode === "dev" && <span className="ml-2 text-[12px] text-ink-4">développement</span>}
           </Row>
-          <Row label="Developer mode" hint="Shows technical details: file locations and the raw environment check.">
-            <Toggle on={dev} onChange={setDev} label="Developer mode" />
+          <Row label="Mode développeur" hint="Affiche les chemins de fichiers et les détails techniques.">
+            <Toggle on={dev} onChange={setDev} label="Mode développeur" />
           </Row>
           {dev && (
-            <Row label="Locations" hint="Developer mode only.">
-              <div className="space-y-0.5 font-mono text-[11.5px] text-ink-3">
-                <div>workspace {info.workspace}</div>
-                <div>engine data {info.data}</div>
-                <div>illustration library {info.gpt_dir}</div>
-                {info.tools.claude && <div>claude {info.tools.claude}</div>}
-                <div>runner {info.runner} · device {info.device_id}</div>
+            <Row label="Emplacements">
+              <div className="space-y-0.5 font-mono text-[11.5px] break-all text-ink-3">
+                <div>projets {info.workspace}</div>
+                <div>données {info.data}</div>
+                <div>connecteur {info.tools.connector}</div>
+                <div>node {info.tools.node ?? "—"}</div>
+                <div>claude {info.tools.claude ?? "—"}</div>
               </div>
             </Row>
           )}
-          <Row label="System readiness" hint="What this PC has in place. Run setup fetches what is missing.">
+          <Row label="État du poste" hint="Ce qui est en place sur cet ordinateur.">
             <Setup embedded />
           </Row>
         </Section>

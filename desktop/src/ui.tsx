@@ -174,7 +174,7 @@ export function Toolbar({ title, sub, children, className, back }: { title?: Rea
   return (
     <header className={cx("glass mb-[10px] flex min-h-[56px] flex-wrap items-center gap-3 rounded-[24px] px-4 py-2", className)} data-tauri-drag-region>
       {back && (
-        <a href={back} className="press grid h-[36px] w-[36px] shrink-0 place-items-center rounded-full text-ink-2 hover:bg-hover hover:text-ink" aria-label="Back">
+        <a href={back} className="press grid h-[36px] w-[36px] shrink-0 place-items-center rounded-full text-ink-2 hover:bg-hover hover:text-ink" aria-label="Retour">
           <Icon name="chevronLeft" size={18} />
         </a>
       )}
@@ -199,13 +199,13 @@ export function PageHeader({ title, sub, actions }: { title: ReactNode; sub?: Re
 }
 
 /** A glass search pill. */
-export function Search({ value, onChange, placeholder = "Search", className }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
+export function Search({ value, onChange, placeholder = "Rechercher", className }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
   return (
     <label className={cx("glass-pill flex h-[36px] items-center gap-2 px-3", className)}>
       <Icon name="search" size={14} className="shrink-0 text-ink-3" />
       <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} dir="auto" aria-label={placeholder} className="w-[160px] bg-transparent text-[13px] text-ink placeholder:text-ink-4 focus:outline-none" />
       {value && (
-        <button type="button" aria-label="Clear search" onClick={() => onChange("")} className="grid h-5 w-5 place-items-center rounded-full text-ink-3 hover:text-ink">
+        <button type="button" aria-label="Effacer" onClick={() => onChange("")} className="grid h-5 w-5 place-items-center rounded-full text-ink-3 hover:text-ink">
           <Icon name="x" size={12} />
         </button>
       )}
@@ -258,7 +258,7 @@ export function ErrorNote({ children }: { children: ReactNode }) {
   );
 }
 
-export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
+export function Loading({ children = "Chargement…" }: { children?: ReactNode }) {
   return (
     <div className="flex items-center gap-2 p-2 text-ink-3">
       <span className="spin-slow inline-block h-3.5 w-3.5 rounded-full border-2 border-ink-3/30 border-t-ink-2" />

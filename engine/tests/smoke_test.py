@@ -1,129 +1,208 @@
-"""Start the engine on a free port and check what the desktop shell relies on: the READY line, the boot token,
-the cookie, and every read endpoint. No job is queued, nothing is written to the workspace.
+"""End-to-end check of the engine without SketchUp: a fake SketchUp plugin (same line protocol as main.rb), a real
+engine on a free port (no auth, temp workspace and data), and every route the screens use.
 
-    .venv\\Scripts\\python tests\\smoke_test.py
+    python engine/tests/smoke_test.py
 """
 import json
 import os
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
+TMP = Path(tempfile.mkdtemp(prefix="atet-smoke-"))
+for d in ("ws", "data", "cfg", "machine", "cam"):
+    (TMP / d).mkdir()
+
+# ---------------------------------------------------------------- fake SketchUp
+model = []
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+def serve(sock):
+    buf = b""
+    with sock:
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                return
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                req = json.loads(line)
+                p = req.get("params") or {}
+                c = req["command"]
+                if c == "ping":
+                    res = {"ok": True, "result": {"plugin": "fake", "sketchup": "24", "model": "test", "is_pro": True}}
+                elif c == "create_cabinet":
+                    assert all(x["dx"] > 0 and x["dy"] > 0 and x["dz"] > 0 for x in p["parts"])
+                    model.append(p)
+                    res = {"ok": True, "result": {"name": p["name"], "persistent_id": len(model), "parts": len(p["parts"])}}
+                elif c == "list_cabinets":
+                    res = {"ok": True, "result": [{"name": m["name"], "spec": m["spec"]} for m in model]}
+                else:
+                    res = {"ok": False, "error": f"commande inconnue : {c}"}
+                sock.sendall((json.dumps({"id": req["id"], **res}) + "\n").encode())
 
 
-opener = urllib.request.build_opener(NoRedirect)
+fake = socket.socket()
+fake.bind(("127.0.0.1", 0))
+fake.listen()
+SU_PORT = fake.getsockname()[1]
+threading.Thread(target=lambda: [threading.Thread(target=serve, args=(fake.accept()[0],), daemon=True).start() for _ in iter(int, 1)], daemon=True).start()
+
+# ---------------------------------------------------------------- engine
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    PORT = s.getsockname()[1]
+env = {**os.environ, "ATET_CONFIG_DIR": str(TMP / "cfg"), "PYTHONUTF8": "1"}
+eng = subprocess.Popen([sys.executable, str(ENGINE / "run.py"), "--no-auth", "--port", str(PORT), "--workspace",
+                        str(TMP / "ws"), "--data", str(TMP / "data")], env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+ready = eng.stdout.readline()
+assert ready.startswith("ATET_READY"), ready
+BASE = f"http://127.0.0.1:{PORT}"
 
 
-def call(base, path, token=None, method="GET", body=None):
-    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    if body is not None:
-        req.add_header("Content-Type", "application/json")
+def call(method, path, body=None, expect=200):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
     try:
-        with opener.open(req, timeout=60) as r:
-            raw = r.read()
-            try:
-                return r.status, json.loads(raw), r.headers
-            except ValueError:
-                return r.status, raw[:200], r.headers
+        with urllib.request.urlopen(r, timeout=120) as resp:
+            code, out = resp.status, resp.read()
     except urllib.error.HTTPError as e:
-        raw = e.read()
-        try:
-            return e.code, json.loads(raw), e.headers
-        except ValueError:
-            return e.code, raw[:200], e.headers
+        code, out = e.code, e.read()
+    try:
+        out = json.loads(out)
+    except ValueError:
+        out = out.decode("utf-8", "replace")
+    if code != expect:
+        raise AssertionError(f"{method} {path} -> {code} (expected {expect}): {out}")
+    return out
 
 
-def main():
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
-    data = ENGINE / "tests" / ".data"
-    p = subprocess.Popen([sys.executable, "-m", "bluxtech_engine", "--port", "0", "--data", str(data)], cwd=str(ENGINE),
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", env=env)
-    ready = None
-    t0 = time.time()
-    while time.time() - t0 < 60:
-        line = p.stdout.readline()
-        if not line:
-            break
-        if line.startswith("BLUXTECH_READY "):
-            ready = json.loads(line[len("BLUXTECH_READY "):])
-            break
-        print("engine:", line.rstrip())
-    if not ready:
-        p.kill()
-        sys.exit("no READY line")
-    base, token = f"http://127.0.0.1:{ready['port']}", ready["token"]
-    print("ready:", {k: v for k, v in ready.items() if k != "token"})
-    for _ in range(50):                                 # uvicorn may still be binding
+passed = 0
+
+
+def ok(name, cond, detail=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAIL {name}: {detail}")
+    passed += 1
+    print(f"ok   {name}")
+
+
+try:
+    for _ in range(50):
         try:
-            opener.open(base + "/api/ping", timeout=2)
+            call("GET", "/api/ping")
             break
         except Exception:
             time.sleep(0.2)
-    results = []
+    info = call("GET", "/api/app")
+    ok("app info", info["app"] == "Atet Studio" and "license" not in info and "auth" not in info, info)
 
-    def check(name, cond, info=""):
-        results.append((name, bool(cond), info))
+    s = call("PUT", "/api/settings", {"sketchup_port": SU_PORT, "machine_folder": str(TMP / "machine"), "cam_folder": str(TMP / "cam")})
+    ok("settings saved, runner defaults to Claude Desktop", s["runner"] == "desktop" and s["machine_folder"].endswith("machine"), s)
+    call("PUT", "/api/settings", {"auto_update_check": True}, expect=400)
+    ok("update setting is gone", True)
+    call("PUT", "/api/settings", {"machine_folder": "relative\\path"}, expect=422)
+    ok("relative folder refused", True)
 
-    s, b, _ = call(base, "/api/ping")
-    check("ping is open", s == 200 and b.get("ok"), s)
-    s, b, _ = call(base, "/api/app")
-    check("app without token -> 401", s == 401, s)
-    s, b, _ = call(base, "/api/app", token)
-    check("app with token -> 200", s == 200 and b.get("mode") == ready["mode"], f"{s} {b.get('mode') if isinstance(b, dict) else b}")
-    s, b, h = call(base, f"/boot/{token}")
-    check("boot sets the cookie and redirects", s == 303 and "bx_session=" in h.get("Set-Cookie", ""), f"{s} {h.get('Set-Cookie', '')[:40]}")
-    s, b, _ = call(base, "/boot/wrong")
-    check("wrong boot token -> 403", s == 403, s)
-    for path in ("/api/products", "/api/environment", "/api/settings", "/api/license", "/api/fresh", "/api/library", "/api/brand", "/api/jobs"):
-        s, b, _ = call(base, path, token)
-        check(f"GET {path}", s == 200, f"{s} {str(b)[:80]}")
-    s, b, _ = call(base, "/api/environment", token)
-    if s == 200:
-        for it in b["items"]:
-            print(f"   env {'ok ' if it['ok'] else 'NO '} {it['label']}: {it['detail'][:70]}")
-    s, b, _ = call(base, "/api/settings", token, "PUT", {"gpt_cap": 2})
-    check("PUT settings", s == 200 and b.get("gpt_cap") == 2, s)
-    call(base, "/api/settings", token, "PUT", {"gpt_cap": 3})
-    s, b, _ = call(base, "/api/settings/apikey", token, "POST", {"key": "not-a-key"})
-    check("bad api key -> 422", s == 422, s)
-    s, b, _ = call(base, "/api/settings", token, "PUT", {"nope": 1})
-    check("unknown setting -> 400", s == 400, s)
-    s, b, _ = call(base, "/api/folder?path=" + urllib.request.quote(str(ENGINE)), token)
-    check("folder listing", s == 200 and any(e["name"] == "prompts" for e in b.get("entries", [])), s)
-    s, b, _ = call(base, "/api/products/does-not-exist", token)
-    check("unknown product -> 404", s == 404, s)
-    s, b, _ = call(base, "/api/fresh/nope", token)
-    check("unknown fresh -> 404", s == 404, s)
-    s, b, _ = call(base, "/api/products", token)
-    if s == 200 and b:
-        slug = next((x["slug"] for x in b if not x.get("not_imported") and not x.get("error")), None)
-        if slug:
-            s2, b2, _ = call(base, f"/api/products/{slug}/results", token)
-            check(f"results of {slug}", s2 == 200 and "mixes" in b2, f"{s2} {len(b2.get('mixes', [])) if isinstance(b2, dict) else b2} mixes")
-            s2, b2, _ = call(base, f"/api/products/{slug}/proposals", token)
-            check(f"proposals of {slug}", s2 == 200, s2)
-            s2, b2, _ = call(base, f"/api/products/{slug}/pictures", token)
-            check(f"pictures of {slug}", s2 == 200 and "assets" in b2, f"{s2} {b2.get('counts') if isinstance(b2, dict) else b2}")
-            s2, b2, _ = call(base, f"/media/{slug}/img/..%2Fproduct.json", token)
-            check("picture route refuses paths", s2 == 404, s2)
-    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True) if os.name == "nt" else p.kill()
-    bad = [r for r in results if not r[1]]
-    for name, ok, info in results:
-        print(f"{'PASS' if ok else 'FAIL'}  {name}  ({info})")
-    print(f"\n{len(results) - len(bad)}/{len(results)} passed")
-    sys.exit(1 if bad else 0)
+    env_check = call("GET", "/api/environment")
+    ids = {i["id"]: i for i in env_check["items"]}
+    ok("environment: node + connector ready, link to SketchUp seen", ids["node"]["ok"] and ids["connector"]["ok"] and ids["link"]["ok"], ids)
+    ok("environment: Claude Desktop mode needs no key", ids["claude"]["ok"] and env_check["ok"], ids["claude"])
+    k = call("POST", "/api/kitchen", {"name": "Via Desktop", "prompt": "Mur 3 m"})
+    ok("kitchen in Desktop mode: project made, no Claude job", k["slug"] == "via-desktop" and k["jobs"] == [], k)
+    call("PUT", "/api/settings", {"runner": "sdk"})
+    env_check = call("GET", "/api/environment")
+    ok("environment: API key mode needs a key", not {i["id"]: i for i in env_check["items"]}["claude"]["ok"] and not env_check["ok"])
 
+    at = call("GET", "/api/atelier")
+    ok("atelier defaults", at["cadLayers"]["contour"] == "CONTOUR" and "CONTOUR" in at["allowedCadLayers"], at)
+    at = call("PUT", "/api/atelier", {"cadLayers": {"contour": "DECOUPE", "label": "TEXTE"}})
+    ok("atelier: contour layer renamed and allowed automatically", at["cadLayers"]["contour"] == "DECOUPE" and "DECOUPE" in at["allowedCadLayers"], at)
+    call("PUT", "/api/atelier", {"cadLayers": {"contour": "bad/name"}}, expect=422)
+    ok("atelier: bad layer name refused", True)
 
-if __name__ == "__main__":
-    main()
+    st = call("GET", "/api/status")
+    ok("connector status sees fake SketchUp", isinstance(st, dict) and st["sketchup"]["plugin"] == "fake", st)
+
+    d = call("POST", "/api/projects", {"name": "Cuisine Benali", "client": "M. Benali", "notes": "mur 3,2 m"})
+    slug = d["slug"]
+    ok("project created", slug == "cuisine-benali" and d["project"]["cabinets"] == [], d)
+    ok("second project gets its own slug", call("POST", "/api/projects", {"name": "Cuisine Benali"})["slug"] == "cuisine-benali-2")
+    call("POST", "/api/projects", {"name": "  "}, expect=422)
+    ok("empty name refused", True)
+
+    cabs = [{"spec": {"name": "Évier 800", "type": "base", "width": 800, "front_count": 2}, "position": {"x": 0, "y": 0, "z": 0}},
+            {"spec": {"name": "Tiroirs 600", "type": "base", "width": 600, "fronts": "drawers", "front_count": 3}, "position": {"x": 800, "y": 0, "z": 0}}]
+    d = call("PATCH", f"/api/projects/{slug}", {"cabinets": cabs})
+    ok("cabinets saved", len(d["project"]["cabinets"]) == 2 and d["project"]["cabinets"][0]["drawn"] is False, d)
+    call("PATCH", f"/api/projects/{slug}", {"cabinets": [cabs[0], cabs[0]]}, expect=422)
+    ok("duplicate cabinet names refused", True)
+    call("PATCH", f"/api/projects/{slug}", {"cabinets": [{"spec": {"name": "x", "type": "sofa"}}]}, expect=422)
+    ok("unknown cabinet type refused", True)
+
+    pv = call("POST", f"/api/projects/{slug}/preview", {"cabinet": cabs[0]["spec"]})
+    ok("preview cut list", "716 x 397 x 18" in pv["text"], pv)
+    call("POST", f"/api/projects/{slug}/preview", {"cabinet": {"name": "big", "type": "base", "width": 5000}}, expect=409)
+    ok("preview refuses 5 m wide cabinet", True)
+
+    r = call("POST", f"/api/projects/{slug}/cabinets/0/draw")
+    ok("draw in SketchUp marks it drawn", model and model[-1]["name"] == "Évier 800" and r["project"]["project"]["cabinets"][0]["drawn"], r)
+    ok("parts tagged", all(p["tag"].startswith("ATET_") for p in model[-1]["parts"]))
+    call("POST", f"/api/projects/{slug}/cabinets/9/draw", expect=404)
+    ok("unknown cabinet index 404", True)
+
+    r = call("POST", f"/api/projects/{slug}/cabinets/0/dxf", {})
+    files = r["project"]["files"]
+    ok("DXF written in the project's DXF folder", len(files) == 1 and files[0]["name"] == "Evier_800.dxf" and "\\DXF\\" in files[0]["path"], r)
+    ok("DXF uses renamed contour layer", "DECOUPE" in Path(files[0]["path"]).read_text(encoding="latin-1"))
+    chk = call("POST", "/api/layers/check", {"path": files[0]["path"]})
+    ok("layer check passes", chk["ok"] is True, chk)
+    bad = TMP / "bad.dxf"
+    bad.write_bytes(Path(files[0]["path"]).read_bytes().replace(b"\r\nDECOUPE\r\n", b"\r\nDecoupe\r\n"))
+    chk = call("POST", "/api/layers/check", {"path": str(bad)})
+    ok("layer check finds typo", chk["ok"] is False and chk["probable_typos"][0]["expected"] == "DECOUPE", chk)
+
+    lst = call("GET", "/api/sketchup/cabinets")
+    ok("SketchUp cabinet list", isinstance(lst, list) and lst[0]["name"] == "Évier 800", lst)
+
+    pgm = TMP / "cam" / "EVIER800.pgm"
+    pgm.write_text("G0 X0 Y0\n")
+    progs = call("GET", f"/api/machine/programs?folder={urllib.request.quote(str(TMP / 'cam'))}")
+    ok("list CAM programs", [p["name"] for p in progs] == ["EVIER800.pgm"], progs)
+    ok("machine folder empty", call("GET", "/api/machine/programs") == [])
+    r = call("POST", "/api/machine/send", {"path": str(pgm)})
+    ok("send copies to machine", (TMP / "machine" / "EVIER800.pgm").is_file(), r)
+    call("POST", "/api/machine/send", {"path": str(pgm)}, expect=409)
+    ok("second send refused without overwrite", True)
+    call("POST", "/api/machine/send", {"path": str(pgm), "overwrite": True})
+    ok("overwrite when asked", True)
+    other = TMP / "elsewhere.pgm"
+    other.write_text("x")
+    call("POST", "/api/machine/send", {"path": str(other)}, expect=409)
+    ok("program outside the 2020 CAM folder refused", True)
+
+    j = call("POST", f"/api/projects/{slug}/ask", {"prompt": "Ajoute un haut 600"})["jobs"][0]
+    for _ in range(100):
+        j = call("GET", f"/api/jobs/{j['id']}")
+        if j["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.2)
+    ok("Claude request without a key fails clearly", j["status"] == "failed" and "clé API" in (j["error"] or ""), j)
+    ok("projet.json untouched after the failed request", len(call("GET", f"/api/projects/{slug}")["project"]["cabinets"]) == 2)
+    ok("project list", {"cuisine-benali", "cuisine-benali-2", "via-desktop"} <= {p["slug"] for p in call("GET", "/api/projects")})
+
+    html = call("GET", "/")
+    ok("UI served", isinstance(html, str) and "Atet Studio" in html, str(html)[:200])
+    print(f"\n{passed} checks passed")
+finally:
+    eng.terminate()

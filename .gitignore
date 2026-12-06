@@ -3,15 +3,5 @@ dist/
 .venv/
 __pycache__/
 *.pyc
-engine/tests/.data/
-desktop/src-tauri/target/
-desktop/src-tauri/resources/*
-!desktop/src-tauri/resources/README.txt
-desktop/src-tauri/gen/schemas/
-supabase/.temp/
-supabase/.branches/
-installer/downloads/
 *.local
-supabase/keys/
 .claude/scheduled_tasks.lock
-installer/vcredist/

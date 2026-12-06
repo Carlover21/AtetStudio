@@ -1,0 +1,60 @@
+{
+  "manifest_version": "0.2",
+  "name": "atet-connect",
+  "display_name": "Atet Connect",
+  "version": "0.2.0",
+  "description": "Relie Claude à SketchUp, aux projets Atet Studio, aux DXF pour 2020 et au dossier de la machine CNC.",
+  "long_description": "Dans Claude Desktop, décrivez une cuisine (avec des photos si besoin) : Claude crée le projet Atet Studio, conçoit les meubles, les dessine dans SketchUp, prépare les DXF avec les calques de l'atelier et copie les programmes .pgm vérifiés vers la machine. Le logiciel CNC et le démarrage de la machine restent manuels. Fonctionne avec votre abonnement Claude, sans clé API.",
+  "author": { "name": "Rayan AI Solutions" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "ATET_MACHINE_FOLDER": "${user_config.machine_folder}",
+        "ATET_PROGRAM_SOURCE": "${user_config.cam_folder}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "project_list", "description": "Liste les projets Atet Studio." },
+    { "name": "project_create", "description": "Crée un projet de cuisine." },
+    { "name": "project_get", "description": "Lit un projet : notes, meubles, DXF." },
+    { "name": "project_save_cabinets", "description": "Enregistre la liste des meubles du projet." },
+    { "name": "atet_status", "description": "Vérifie SketchUp, les dossiers et les réglages." },
+    { "name": "cabinet_preview", "description": "Calcule les panneaux et la liste de débit." },
+    { "name": "sketchup_create_cabinet", "description": "Dessine (ou redessine) un meuble dans SketchUp." },
+    { "name": "sketchup_list_cabinets", "description": "Liste les meubles Atet du modèle." },
+    { "name": "sketchup_delete_cabinet", "description": "Supprime un meuble (annulable)." },
+    { "name": "sketchup_export_cad", "description": "Exporte le modèle en DWG/DXF." },
+    { "name": "cad_generate_dxf", "description": "Crée les DXF des panneaux avec les bons calques." },
+    { "name": "cad_check_layers", "description": "Vérifie les calques d'un DXF." },
+    { "name": "machine_list_programs", "description": "Liste les programmes .pgm." },
+    { "name": "machine_send_program", "description": "Copie un programme .pgm vérifié vers la machine." },
+    { "name": "cam_send", "description": "Envoie le GO PROD à 2020 CAM (dossier Exports de Base CAD)." },
+    { "name": "library_2020_status", "description": "Dit si la bibliothèque 2020 est à jour." },
+    { "name": "cam_check_jobs", "description": "Compare les derniers chantiers 2020 CAM aux règles de construction." }
+  ],
+  "user_config": {
+    "machine_folder": {
+      "type": "directory",
+      "title": "Dossier de la machine CNC",
+      "description": "Dossier partagé du PC de la machine (ex. \\\\PC-MACHINE\\Programmes).",
+      "required": false,
+      "default": ""
+    },
+    "cam_folder": {
+      "type": "directory",
+      "title": "Dossier des programmes du logiciel CNC",
+      "description": "Où le logiciel CNC enregistre les .pgm. Seuls ces fichiers peuvent partir vers la machine.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": { "node": ">=18.0.0" }
+  }
+}
