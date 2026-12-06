@@ -34,6 +34,7 @@
     { "name": "machine_list_programs", "description": "Liste les programmes .pgm." },
     { "name": "machine_send_program", "description": "Copie un programme .pgm vérifié vers la machine." },
     { "name": "cam_send", "description": "Envoie le GO PROD à 2020 CAM (dossier Exports de Base CAD)." },
+    { "name": "detect_software", "description": "Détecte SketchUp, AutoCAD, 2020 CAM et Base CAD sur ce PC." },
     { "name": "library_2020_status", "description": "Dit si la bibliothèque 2020 est à jour." },
     { "name": "cam_check_jobs", "description": "Compare les derniers chantiers 2020 CAM aux règles de construction." }
   ],

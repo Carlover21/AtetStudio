@@ -14,6 +14,7 @@ const dossier = require('./dossier');
 const production = require('./production');
 const library2020 = require('./library2020');
 const cam2020 = require('./cam2020');
+const detect = require('./detect');
 
 const PROJECT = { type: 'string', description: 'Atet Studio project slug (from project_list / project_create). Files go to that project and its cabinet list is kept in step.' };
 
@@ -426,6 +427,12 @@ const TOOLS = [
       const lib = library2020.importFrom({ cam: cam_folder || undefined, cad: cad_folder || undefined });
       return text(library2020.summary(lib));
     },
+  },
+  {
+    name: 'detect_software',
+    description: "Auto-detect the software of Atet's workflow on this PC: SketchUp and AutoCAD (installed versions), 2020 CAM (the folder with 2020Cam.exe), Base CAD (the folder with Exports) and the folder where 2020 CAM writes the .pgm machine programs. Read-only. Returns JSON {sketchup, autocad, cam2020, basecad, programs, text}; use it when a folder is not set or a 2020 tool says a folder is missing.",
+    inputSchema: { type: 'object', properties: {} },
+    async run() { const cfg = config.load(); const r = detect.scan({ extensions: cfg.machineExtensions }); return text(JSON.stringify({ ...r, text: detect.reportText(r) })); },
   },
   {
     name: 'library_2020_status',

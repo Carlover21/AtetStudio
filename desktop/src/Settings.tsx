@@ -127,6 +127,50 @@ function AtelierLayers({ at, save }: { at: Atelier; save: (p: Partial<Atelier>) 
   );
 }
 
+/** Auto-detect: finds SketchUp, AutoCAD, 2020 CAM and Base CAD on this PC and fills the folders still empty. */
+function DetectRow({ s, onDone }: { s: SettingsT; onDone: (x: SettingsT) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const d = s.detected;
+  const names = (l: { name?: string; folder?: string }[] | undefined) => (l?.length ? l.map((x) => x.name ?? x.folder).join(", ") : "introuvable");
+  const run = () => {
+    setBusy(true);
+    setMsg(null);
+    api
+      .detect()
+      .then((r) => {
+        const n = Object.keys(r.applied).length;
+        setMsg({ ok: true, text: n ? `${n} dossier(s) réglé(s) automatiquement.` : "Rien à changer : les dossiers réglés sont toujours valides." });
+        return api.settings().then(onDone);
+      })
+      .catch((e) => setMsg({ ok: false, text: errText(e) }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Row label="Logiciels détectés" hint="Cherché au démarrage sur ce PC (Bureau, OneDrive, Program Files, disques). Ne remplace jamais un dossier choisi qui existe.">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        {d ? (
+          <div className="text-[12.5px] leading-[1.6] text-ink-2">
+            <div>SketchUp : {names(d.sketchup)}</div>
+            <div>AutoCAD : {names(d.autocad)}</div>
+            <div>2020 CAM : {names(d.cam2020)}</div>
+            <div>Base CAD : {names(d.basecad)}</div>
+            <div>Programmes .pgm : {d.programs ? `${d.programs.folder} (${d.programs.count})` : "aucun pour l'instant"}</div>
+          </div>
+        ) : (
+          <div className="text-[12.5px] text-ink-3">Pas encore cherché.</div>
+        )}
+        <div className="flex items-center gap-2">
+          <Button small icon="refresh" onClick={run} disabled={busy}>
+            {busy ? "Recherche…" : "Détecter les logiciels"}
+          </Button>
+          {msg && (msg.ok ? <Status tone="ok">{msg.text}</Status> : <span className="text-[12px] text-red-600">{msg.text}</span>)}
+        </div>
+      </div>
+    </Row>
+  );
+}
+
 export default function Settings({ info, reloadApp }: { info: AppInfo; reloadApp: () => void }) {
   const [s, setS] = useState<SettingsT | null>(null);
   const [at, setAt] = useState<Atelier | null>(null);
@@ -259,7 +303,10 @@ export default function Settings({ info, reloadApp }: { info: AppInfo; reloadApp
         </Section>
 
         <Section title="Atelier" sub="Les dossiers de 2020 CAM et de la machine, et la liaison avec SketchUp.">
-          <FolderRow label="Programmes 2020 CAM" hint="Le dossier où 2020 CAM enregistre les .pgm. Seuls ces fichiers peuvent partir vers la machine." value={s.cam_folder} onSave={(v) => save({ cam_folder: v }, "le dossier 2020 CAM")} />
+          <DetectRow s={s} onDone={setS} />
+          <FolderRow label="Dossier 2020 CAM" hint="Le dossier de 2020 CAM (2020Cam.exe, Backup). Sert à lire la bibliothèque et les derniers chantiers." value={s.cam2020_folder} onSave={(v) => save({ cam2020_folder: v }, "le dossier 2020 CAM")} />
+          <FolderRow label="Dossier Base CAD" hint="Le dossier de Base CAD (Bibliothèque, Exports)." value={s.basecad_folder} onSave={(v) => save({ basecad_folder: v }, "le dossier Base CAD")} />
+          <FolderRow label="Programmes 2020 CAM" hint="Le dossier où 2020 CAM enregistre les .pgm. Seuls ces fichiers peuvent partir vers la machine." value={s.cam_folder} onSave={(v) => save({ cam_folder: v }, "le dossier des programmes")} />
           <FolderRow label="Exports Base CAD (2020 CAM)" hint="Le dossier Exports de Base CAD, d'où 2020 CAM importe les listes de débit et les DXF. Vide = Bureau\Base CAD V7\Exports." value={s.cad_export_folder} onSave={(v) => save({ cad_export_folder: v }, "le dossier Exports")} />
           <FolderRow label="Dossier de la machine CNC" hint="Le dossier partagé du PC de la machine." value={s.machine_folder} onSave={(v) => save({ machine_folder: v }, "le dossier machine")} />
           <Row label="Port SketchUp" hint="À changer seulement si un autre logiciel utilise le port 9876.">

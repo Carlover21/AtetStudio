@@ -25,9 +25,18 @@ jobs.register("claude", claude_runner.run_ask)
 jobs.register("setup", environment.setup_job)
 
 
+def _autodetect():
+    try:
+        environment.detect()
+    except Exception as e:  # noqa: BLE001 - a failed scan must not stop the engine; the button can retry
+        print(f"détection des logiciels : {e}", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     jobs.start()
+    # find SketchUp, AutoCAD, 2020 CAM and Base CAD in the background and fill the empty folder settings
+    asyncio.get_running_loop().run_in_executor(None, _autodetect)
     yield
     jobs.shutdown()
 
@@ -93,7 +102,8 @@ def put_settings(body: dict = Body(...)):
                "limits": lambda v: isinstance(v, dict) and all(k in ("claude", "light") and isinstance(x, int) and 1 <= x <= 4 for k, x in v.items()),
                "sketchup_port": lambda v: isinstance(v, int) and 1024 <= v <= 65535,
                "machine_folder": _folder_or_empty, "cam_folder": _folder_or_empty,
-               "cad_export_folder": _folder_or_empty}
+               "cad_export_folder": _folder_or_empty, "cam2020_folder": _folder_or_empty,
+               "basecad_folder": _folder_or_empty}
     for k, v in body.items():
         if k not in allowed:
             raise HTTPException(400, f"réglage inconnu : {k}")
@@ -169,6 +179,11 @@ def put_atelier(body: dict = Body(...)):
 @app.get("/api/environment")
 def get_environment():
     return environment.check()
+
+
+@app.post("/api/environment/detect")
+def run_detect():
+    return environment.detect()
 
 
 @app.post("/api/environment/setup")

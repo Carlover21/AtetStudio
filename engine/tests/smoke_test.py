@@ -151,7 +151,7 @@ try:
     ok("unknown cabinet type refused", True)
 
     pv = call("POST", f"/api/projects/{slug}/preview", {"cabinet": cabs[0]["spec"]})
-    ok("preview cut list", "716 x 397 x 18" in pv["text"], pv)
+    ok("preview cut list (Atet sink unit: 560 deep, 22 mm doors)", "756 x 397.5 x 22" in pv["text"] and "Dessous: 764 x 510 x 18" in pv["text"], pv)
     call("POST", f"/api/projects/{slug}/preview", {"cabinet": {"name": "big", "type": "base", "width": 5000}}, expect=409)
     ok("preview refuses 5 m wide cabinet", True)
 

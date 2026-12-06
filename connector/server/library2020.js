@@ -14,7 +14,12 @@ const { spawnSync } = require('child_process');
 const projects = require('./projects');
 
 const DESKTOP = path.join(os.homedir(), 'Desktop');
-const DEFAULTS = { cam: path.join(DESKTOP, '2020 CAM V7'), cad: path.join(DESKTOP, 'Base CAD V7') };
+// the 2020 folders: the app's settings (env), else found by the auto-detect scan, else the usual Desktop copies
+const envDir = (n) => { const v = process.env[n]; return v && !v.includes('${') ? v.trim() : ''; };
+const DEFAULTS = {
+  get cam() { return envDir('ATET_2020_CAM') || require('./detect').folders2020().cam || path.join(DESKTOP, '2020 CAM V7'); },
+  get cad() { return envDir('ATET_BASE_CAD') || require('./detect').folders2020().cad || path.join(DESKTOP, 'Base CAD V7'); },
+};
 const FILE = () => path.join(path.dirname(projects.root()), 'Bibliotheque', 'atet-2020.json');
 const KIND = { 1: 'tourillon', 2: 'vis', 3: 'assemblage', 4: 'charnière', 5: 'platine', 6: 'coulisse', 7: 'serrure', 8: 'pied', 9: 'poignée' };
 const MAT_KIND = { 0: 'panneau', 1: 'stratifié', 2: 'chant' };

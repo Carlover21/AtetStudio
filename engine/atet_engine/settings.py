@@ -24,6 +24,9 @@ DEFAULTS = {
     "machine_folder": "",           # the CNC PC's shared folder (where .pgm files are copied)
     "cam_folder": "",               # where 2020 CAM saves the .pgm files
     "cad_export_folder": "",        # where Base CAD exports for 2020 CAM ("" = Desktop\Base CAD V7\Exports)
+    "cam2020_folder": "",           # the 2020 CAM folder (2020Cam.exe, Backup\ jobs); filled by the auto-detect
+    "basecad_folder": "",           # the Base CAD folder (Bibliothèque, Exports); filled by the auto-detect
+    "detected": None,               # last auto-detect scan (software found on this PC)
 }
 
 

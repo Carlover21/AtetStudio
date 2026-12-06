@@ -120,6 +120,10 @@ def connector_env(output_folder=None):
         env["ATET_PROGRAM_SOURCE"] = S.get("cam_folder")
     if S.get("cad_export_folder"):
         env["ATET_CAD_EXPORT"] = S.get("cad_export_folder")
+    if S.get("cam2020_folder"):
+        env["ATET_2020_CAM"] = S.get("cam2020_folder")
+    if S.get("basecad_folder"):
+        env["ATET_BASE_CAD"] = S.get("basecad_folder")
     env["ATET_OUTPUT_FOLDER"] = str(output_folder or (ROOT / "Sorties"))
     env["ATET_WORKSPACE"] = str(ROOT)          # the connector's project tools use the same projects
     return env

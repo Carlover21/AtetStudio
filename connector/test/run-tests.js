@@ -76,7 +76,7 @@ fake.listen(PORT, '127.0.0.1', async () => {
     srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
     const list = await rpc('tools/list', {});
-    check('tools/list has 25 tools', list.result.tools.length === 25, JSON.stringify(list.result.tools.map((t) => t.name)));
+    check('tools/list has 26 tools', list.result.tools.length === 26, JSON.stringify(list.result.tools.map((t) => t.name)));
 
     let r = await tool('atet_status');
     check('status sees SketchUp + machine folder', !r.err && r.text.includes('"plugin": "fake"') && r.text.includes('"machine_folder_ok": true'), r.text);
@@ -120,6 +120,22 @@ fake.listen(PORT, '127.0.0.1', async () => {
       const ok = jobs.checkTables('test', { Tb_Piece, Tb_Usinage });
       const bad = jobs.checkTables('test', { Tb_Piece: Tb_Piece.map((p) => (p.Pi_Designation === 'DESSOUS' ? { ...p, Pi_Largeur: 510 } : p)), Tb_Usinage });
       check('2020 CAM job check: Atet base 600 matches, a 510 bottom is reported', ok.cabinets === 1 && ok.matching === 1 && bad.matching === 0 && bad.differences.some((d) => d.part === 'DESSOUS'), JSON.stringify({ ok, bad }).slice(0, 400));
+    }
+
+    // ---- auto-detect: a desktop with 2020 CAM V7 / V8, Base CAD V7 and programs in 2020 CAM's output folder
+    {
+      const detect = require('../server/detect');
+      const desk = path.join(tmp, 'desk');
+      const mk = (...p) => fs.mkdirSync(path.join(desk, ...p), { recursive: true });
+      const touch = (...p) => fs.writeFileSync(path.join(desk, ...p), '');
+      mk('2020 CAM V7', 'Backup'); touch('2020 CAM V7', '2020Cam.exe');
+      mk('2020 CAM V8', 'Sorties', 'Programmes'); touch('2020 CAM V8', '2020Cam.exe');
+      touch('2020 CAM V8', 'Sorties', 'Programmes', 'A.pgm'); touch('2020 CAM V8', 'Sorties', 'Programmes', 'B.pgm'); touch('2020 CAM V8', 'Sorties', 'C.pgm');
+      mk('Base CAD V7', 'Exports'); mk('Base CAD V7', 'Bibliothèque'); mk('Autre', 'Exports');
+      const r = detect.scan({ roots: [desk] });
+      check('auto-detect finds the newest 2020 CAM, Base CAD and the .pgm folder',
+        r.cam2020[0].folder.endsWith('2020 CAM V8') && r.cam2020.length === 2 && r.basecad.length === 1 && r.basecad[0].folder.endsWith('Base CAD V7')
+        && r.programs.folder.endsWith(path.join('Sorties', 'Programmes')) && r.programs.count === 2 && detect.reportText(r).includes('Base CAD V7'), JSON.stringify(r).slice(0, 500));
     }
 
     // ---- drilling: Atet's own A019F1 (bottom 264x530) pattern, for a 300 base cabinet 530 deep (the bottom now runs the full depth)

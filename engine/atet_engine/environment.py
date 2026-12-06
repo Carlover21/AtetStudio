@@ -5,7 +5,7 @@ import shutil
 import socket
 from pathlib import Path
 
-from . import config, settings
+from . import config, mcp_client, settings
 from .jobs import JobFailed
 
 
@@ -36,6 +36,26 @@ def folder_state(p):
         return (True, p) if Path(p).is_dir() else (False, f"introuvable : {p}")
     except OSError as e:
         return False, f"inaccessible : {e}"
+
+
+def detect(apply=True):
+    """Scan this PC for SketchUp, AutoCAD, 2020 CAM, Base CAD and the .pgm folder (connector tool detect_software).
+    Fills the folder settings that are empty or point at a folder that no longer exists; never replaces a valid choice."""
+    r = mcp_client.call_json("detect_software", timeout=60)
+    if not isinstance(r, dict):
+        raise mcp_client.ToolError(f"détection : réponse inattendue {str(r)[:200]}")
+    first = lambda k: (r.get(k) or [{}])[0]
+    found = {"cam2020_folder": first("cam2020").get("folder"), "basecad_folder": first("basecad").get("folder"),
+             "cad_export_folder": first("basecad").get("exports"), "cam_folder": (r.get("programs") or {}).get("folder")}
+    applied = {}
+    if apply:
+        for k, v in found.items():
+            cur = settings.get(k)
+            if v and (not cur or not Path(cur).is_dir()):
+                settings.set(k, v)
+                applied[k] = v
+    settings.set("detected", {k: r.get(k) for k in ("scanned", "sketchup", "autocad", "cam2020", "basecad", "programs")})
+    return {**r, "applied": applied}
 
 
 def check():
@@ -71,6 +91,15 @@ def check():
     live = sketchup_listening(port)
     add("link", "Liaison SketchUp", live, f"port {port} : {'connecté' if live else 'SketchUp fermé ou plugin arrêté'}", False,
         "Ouvrez SketchUp ; menu Extensions › Atet Connect › Démarrer la liaison Claude.")
+
+    det = settings.get("detected") or {}
+    ok, detail = folder_state(settings.get("cam2020_folder"))
+    add("cam2020", "2020 CAM", ok, detail, False, "Cliquez sur « Détecter les logiciels » dans Réglages › Atelier, ou choisissez le dossier.")
+    ok, detail = folder_state(settings.get("basecad_folder"))
+    add("basecad", "Base CAD (2020)", ok, detail, False, "Cliquez sur « Détecter les logiciels » dans Réglages › Atelier, ou choisissez le dossier.")
+    acad = [a["name"] for a in det.get("autocad") or []]
+    add("autocad", "AutoCAD", acad, ", ".join(acad) or "pas installé sur ce PC (les plans DXF s'ouvrent sur un autre poste)", False,
+        "Facultatif : installez AutoCAD puis relancez la détection.")
 
     ok, detail = folder_state(settings.get("machine_folder"))
     add("machine", "Dossier machine CNC", ok, detail, False, "Choisissez-le dans Réglages › Atelier.")

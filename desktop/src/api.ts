@@ -69,6 +69,15 @@ export type AppInfo = {
   tools: { claude: string | null; node: string | null; connector: string };
 };
 export type EnvItem = { id: string; label: string; ok: boolean; detail: string; required: boolean; fix: string | null };
+export type Found = { name: string; version: number; exe: string };
+export type Detected = {
+  scanned: string;
+  sketchup: Found[];
+  autocad: Found[];
+  cam2020: { folder: string; exe: string; version: number }[];
+  basecad: { folder: string; exports: string; version: number }[];
+  programs: { folder: string; count: number; modified: string } | null;
+};
 export type EnvCheck = { ok: boolean; items: EnvItem[]; mode: string; workspace: string; runner: string; resources: string };
 export type Settings = {
   runner: "cli" | "sdk" | "desktop";
@@ -81,6 +90,9 @@ export type Settings = {
   machine_folder: string;
   cam_folder: string;
   cad_export_folder: string;
+  cam2020_folder: string;
+  basecad_folder: string;
+  detected: Detected | null;
   has_api_key: boolean;
   api_key_source: "settings" | "env" | null;
 };
@@ -145,11 +157,12 @@ const q = (s: string) => encodeURIComponent(s);
 export const api = {
   app: () => req<AppInfo>("/api/app"),
   settings: () => req<Settings>("/api/settings"),
-  saveSettings: (patch: Partial<Omit<Settings, "has_api_key" | "api_key_source">>) => req<Settings>("/api/settings", json("PUT", patch)),
+  saveSettings: (patch: Partial<Omit<Settings, "has_api_key" | "api_key_source" | "detected">>) => req<Settings>("/api/settings", json("PUT", patch)),
   setApiKey: (key: string) => req<Settings>("/api/settings/apikey", json("POST", { key })),
   atelier: () => req<Atelier>("/api/atelier"),
   saveAtelier: (patch: Partial<Atelier>) => req<Atelier>("/api/atelier", json("PUT", patch)),
   environment: () => req<EnvCheck>("/api/environment"),
+  detect: () => req<Detected & { text: string; applied: Record<string, string> }>("/api/environment/detect", { method: "POST" }),
   setup: () => req<{ jobs: Job[] }>("/api/environment/setup", { method: "POST" }),
   pick: (kind: "folder" | "dxf" | "pgm", start = "") => req<{ path: string | null }>("/api/pick", json("POST", { kind, start })).then((r) => r.path),
   reveal: (path: string) => req<{ ok: boolean }>("/api/reveal", json("POST", { path })),
