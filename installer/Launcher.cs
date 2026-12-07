@@ -65,6 +65,15 @@ namespace AtetStudio
         [STAThread]
         static int Main(string[] args)
         {
+            // an update is being installed (Setup /update holds this): it reopens Atet Studio itself when done, and
+            // starting now would lock the files it is replacing
+            using (Mutex upd = new Mutex(false, @"Local\AtetStudio.Updating"))
+            {
+                bool free;
+                try { free = upd.WaitOne(0); } catch (AbandonedMutexException) { free = true; }
+                if (!free) return 0;
+                upd.ReleaseMutex();
+            }
             bool created;
             using (Mutex one = new Mutex(true, @"Local\AtetStudio.SingleInstance", out created))
             {

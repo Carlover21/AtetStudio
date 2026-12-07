@@ -37,6 +37,8 @@ namespace AtetStudioSetup
         static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Atet Studio.lnk"); } }
         public static string Exe { get { return Path.Combine(AppDir, "AtetStudio.exe"); } }
 
+        public const string UpdatingMutex = @"Local\AtetStudio.Updating";
+
         public static bool AppRunning()
         {
             bool created;
@@ -154,15 +156,27 @@ namespace AtetStudioSetup
             Action<string> log = delegate (string l) { sb.AppendLine(DateTime.Now.ToString("HH:mm:ss ") + l); };
             string logFile = Path.Combine(Path.GetTempPath(), "AtetStudio-update.log");
             int code = 0;
+            // held while installing: the launcher (0.1.4+) sees it and does not start, since the update reopens the app
+            Mutex updating = new Mutex(false, UpdatingMutex);
+            bool held = false;
             try
             {
                 log("Mise à jour vers " + Version + " : attente de la fermeture d'Atet Studio.");
-                for (int i = 0; AppRunning(); i++)
+                DateTime limit = DateTime.Now.AddHours(12);
+                while (true)
                 {
-                    if (i >= 12 * 3600) throw new Exception("Atet Studio n'a pas été fermé : la mise à jour " + Version + " n'est pas installée. Elle vous sera reproposée.");
-                    Thread.Sleep(1000);
+                    while (AppRunning())
+                    {
+                        if (DateTime.Now > limit) throw new Exception("Atet Studio n'a pas été fermé : la mise à jour " + Version + " n'est pas installée. Elle vous sera reproposée.");
+                        Thread.Sleep(1000);
+                    }
+                    try { held = updating.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
+                    Thread.Sleep(1500);                               // let the engine and the window release their files
+                    if (!AppRunning()) break;
+                    // reopened just as it was closed (an older launcher does not know about the update): wait again
+                    if (held) { updating.ReleaseMutex(); held = false; }
+                    log("Atet Studio a été rouvert : attente de sa fermeture.");
                 }
-                Thread.Sleep(1500);                                   // let the engine and the window release their files
                 Exception last = null;
                 for (int attempt = 0; attempt < 5; attempt++)
                 {
@@ -172,14 +186,17 @@ namespace AtetStudioSetup
                 }
                 if (last != null) throw last;
                 log("OK");
+                if (held) { updating.ReleaseMutex(); held = false; }
                 Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true });
             }
             catch (Exception e)
             {
                 log("ERREUR : " + e);
                 code = 1;
+                if (held) { updating.ReleaseMutex(); held = false; }   // let the app start while the message is shown
                 MessageBox.Show("La mise à jour d'Atet Studio a échoué :\n" + e.Message + "\n\nDétails : " + logFile, "Atet Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally { if (held) updating.ReleaseMutex(); updating.Dispose(); }
             try { File.WriteAllText(logFile, sb.ToString(), Encoding.UTF8); } catch { }
             return code;
         }
