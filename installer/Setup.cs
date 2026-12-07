@@ -55,11 +55,20 @@ namespace AtetStudioSetup
 
         public static List<string> SketchUpPluginDirs()
         {
-            List<string> dirs = new List<string>();
+            // versions already opened (%APPDATA%\SketchUp\SketchUp 20xx) and versions installed but never opened
+            // (Program Files): SketchUp reads %APPDATA%\SketchUp\SketchUp 20xx\SketchUp\Plugins on its first start
             string root = Path.Combine(Roaming, "SketchUp");
-            if (!Directory.Exists(root)) return dirs;
-            foreach (string d in Directory.GetDirectories(root))
-                if (Regex.IsMatch(Path.GetFileName(d), @"^SketchUp 20\d\d$")) dirs.Add(Path.Combine(d, @"SketchUp\Plugins"));
+            SortedSet<string> names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string pf in new[] { root,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SketchUp"),
+                Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? "", "SketchUp") })
+            {
+                if (pf.Length == 0 || !Directory.Exists(pf)) continue;
+                foreach (string d in Directory.GetDirectories(pf))
+                    if (Regex.IsMatch(Path.GetFileName(d), @"^SketchUp 20\d\d$")) names.Add(Path.GetFileName(d));
+            }
+            List<string> dirs = new List<string>();
+            foreach (string n in names) dirs.Add(Path.Combine(root, n, @"SketchUp\Plugins"));
             return dirs;
         }
 

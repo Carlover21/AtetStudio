@@ -10,11 +10,16 @@ from .jobs import JobFailed
 
 
 def sketchup_plugin_dirs():
+    """Plugins folder of every SketchUp version: those already opened (they have %APPDATA%\\SketchUp\\SketchUp 20xx)
+    and those installed but never opened (Program Files), whose folder SketchUp will read on its first start."""
     root = Path(os.environ.get("APPDATA", "")) / "SketchUp"
-    if not root.is_dir():
+    names = set()
+    for base in (root, *(Path(os.environ[v]) / "SketchUp" for v in ("ProgramFiles", "ProgramW6432") if os.environ.get(v))):
+        if base.is_dir():
+            names.update(d.name for d in base.iterdir() if d.is_dir() and re.fullmatch(r"SketchUp 20\d\d", d.name))
+    if not os.environ.get("APPDATA"):
         return []
-    return [d / "SketchUp" / "Plugins" for d in sorted(root.iterdir())
-            if d.is_dir() and re.fullmatch(r"SketchUp 20\d\d", d.name)]
+    return [root / n / "SketchUp" / "Plugins" for n in sorted(names)]
 
 
 def plugin_installed():
