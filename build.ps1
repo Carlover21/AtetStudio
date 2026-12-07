@@ -52,13 +52,16 @@ Copy-Tree (Join-Path $here 'sketchup-plugin') "$stage\sketchup-plugin"
 Copy-Item (Join-Path $here 'README.md'), (Join-Path $here 'VERSION') $stage
 
 # runtimes: Python core (no tests, IDLE, Tk, pip bootstrap, user packages) + a clean install of the engine's packages
-$py = (& py -3.12 -c "import sys; print(sys.base_prefix)").Trim()
+# ATET_PYTHON (a python.exe 3.12) overrides the py launcher; the GitHub release workflow sets it
+if ($env:ATET_PYTHON) { $pyExe = $env:ATET_PYTHON; $pyArgs = @() } else { $pyExe = 'py'; $pyArgs = @('-3.12') }
+function Invoke-Py { & $pyExe @pyArgs @args }
+$py = (Invoke-Py -c "import sys; print(sys.base_prefix)").Trim()
 $rp = "$stage\runtime\python"
 New-Item -ItemType Directory -Force $rp | Out-Null
 Get-ChildItem $py -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Copy-Item -Destination $rp
 Copy-Tree "$py\DLLs" "$rp\DLLs"
 Copy-Tree "$py\Lib" "$rp\Lib" @("$py\Lib\site-packages", "$py\Lib\test", "$py\Lib\idlelib", "$py\Lib\tkinter", "$py\Lib\turtledemo", "$py\Lib\ensurepip", "$py\Lib\lib2to3")
-& py -3.12 -m pip install --quiet --disable-pip-version-check --no-compile --target "$rp\Lib\site-packages" -r (Join-Path $here 'engine\requirements.txt')
+Invoke-Py -m pip install --quiet --disable-pip-version-check --no-compile --target "$rp\Lib\site-packages" -r (Join-Path $here 'engine\requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
 New-Item -ItemType Directory -Force "$stage\runtime\node" | Out-Null
 Copy-Item (Get-Command node).Source "$stage\runtime\node\node.exe"

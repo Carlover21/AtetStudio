@@ -1,0 +1,78 @@
+# Publishes an Atet Studio update: builds AtetStudio-Setup-<version>.exe on GitHub's Windows machine and attaches it
+# to the release atet-v<version>. Every installed Atet Studio then offers it in Réglages › Mises à jour.
+#
+#   1. put the new number in VERSION (e.g. 0.1.2) and commit; the commit message becomes the release notes
+#   2. git tag atet-v0.1.2 ; git push atet atet-studio atet-v0.1.2
+#
+# To redo a version whose installer is missing: Actions › Publish Atet Studio › Run workflow, with its tag.
+name: Publish Atet Studio
+
+on:
+  push:
+    tags: ['atet-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish, e.g. atet-v0.1.1'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Check the tag matches VERSION
+        shell: powershell
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ("atet-v$v" -ne $env:TAG) { throw "VERSION says $v but the tag is $env:TAG" }
+
+      - name: Install the UI packages
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build the installer
+        shell: powershell
+        env:
+          ATET_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: ./build.ps1
+
+      - name: Attach it to the release
+        shell: powershell
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $exe = "dist/AtetStudio-Setup-$v.exe"
+          $exists = $true
+          try { gh release view $env:TAG --json tagName | Out-Null; if ($LASTEXITCODE -ne 0) { $exists = $false } } catch { $exists = $false }
+          if (-not $exists) {
+            git log -1 --format=%B | Where-Object { $_ -notmatch '^Co-Authored-By:' } | Out-File -Encoding utf8 notes.txt
+            gh release create $env:TAG --verify-tag --title "Atet Studio $v" --notes-file notes.txt
+            if ($LASTEXITCODE -ne 0) { throw 'release create failed' }
+          }
+          gh release upload $env:TAG $exe --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
+          Write-Output "Published Atet Studio $v"
