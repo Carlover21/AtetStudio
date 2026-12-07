@@ -21,6 +21,9 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 New-Item -ItemType Directory -Force $dist | Out-Null
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
+# long form of the path: TEMP can be an 8.3 short path (C:\Users\RUNNER~1\...) while Get-ChildItem returns long
+# paths, and the payload's entry names are cut from those at $stage.Length
+$stage = (Get-Item $stage).FullName
 $buildInfo = Join-Path $env:TEMP 'atet-build\BuildInfo.cs'
 Set-Content -Encoding UTF8 $buildInfo @"
 [assembly: System.Reflection.AssemblyVersion("$version.0")]
@@ -106,6 +109,14 @@ try {
     Get-ChildItem $stage -Recurse -File | ForEach-Object {
         $name = $_.FullName.Substring($root) -replace '\\', '/'
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $_.FullName, $name, 'Optimal') | Out-Null
+    }
+} finally { $z.Dispose() }
+# the installer refuses a payload without these, but check here so a bad one is never published
+$z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $names = @{}; foreach ($e in $z.Entries) { $names[$e.FullName] = $true }
+    foreach ($need in 'AtetStudio.exe', 'VERSION', 'engine/run.py', 'ui/index.html', 'connector/server/index.js', 'sketchup-plugin/atet_connect.rb', 'sketchup-plugin/atet_connect/main.rb', 'runtime/python/python.exe', 'runtime/node/node.exe') {
+        if (-not $names.ContainsKey($need)) { throw "payload is missing $need" }
     }
 } finally { $z.Dispose() }
 Write-Output ("OK  payload {0:N0} MB" -f ((Get-Item $zip).Length / 1MB))

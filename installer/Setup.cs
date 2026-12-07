@@ -76,18 +76,23 @@ namespace AtetStudioSetup
         {
             if (AppRunning()) throw new Exception("Fermez Atet Studio avant de l'installer ou de le mettre à jour.");
             log("Dossier : " + AppDir);
-            Directory.CreateDirectory(AppDir);
-            foreach (string p in AppParts)
-            {
-                string d = Path.Combine(AppDir, p);
-                if (Directory.Exists(d)) Directory.Delete(d, true);           // no stale files from an older version
-            }
-
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             {
                 if (s == null) throw new Exception("Installateur incomplet (payload manquant).");
                 using (ZipArchive zip = new ZipArchive(s, ZipArchiveMode.Read))
                 {
+                    // check the payload before touching the installed version: a bad installer must not wipe a good one
+                    HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (ZipArchiveEntry e in zip.Entries) names.Add(e.FullName);
+                    foreach (string need in new[] { "AtetStudio.exe", "engine/run.py", "ui/index.html", "sketchup-plugin/atet_connect.rb", "runtime/python/python.exe" })
+                        if (!names.Contains(need)) throw new Exception("Installateur endommagé (" + need + " manquant) : rien n'a été modifié.");
+
+                    Directory.CreateDirectory(AppDir);
+                    foreach (string p in AppParts)
+                    {
+                        string d = Path.Combine(AppDir, p);
+                        if (Directory.Exists(d)) Directory.Delete(d, true);       // no stale files from an older version
+                    }
                     int n = 0, total = zip.Entries.Count;
                     string root = Path.GetFullPath(AppDir) + Path.DirectorySeparatorChar;
                     foreach (ZipArchiveEntry e in zip.Entries)
@@ -142,7 +147,7 @@ namespace AtetStudioSetup
             log("Ajouté à Paramètres › Applications.");
         }
 
-        /// <summary>/update: wait (up to 30 min) for the user to close Atet Studio, install, reopen it.</summary>
+        /// <summary>/update: wait (up to 12 h) for the user to close Atet Studio, install, reopen it.</summary>
         public static int Update()
         {
             StringBuilder sb = new StringBuilder();
@@ -154,7 +159,7 @@ namespace AtetStudioSetup
                 log("Mise à jour vers " + Version + " : attente de la fermeture d'Atet Studio.");
                 for (int i = 0; AppRunning(); i++)
                 {
-                    if (i >= 1800) throw new Exception("Atet Studio n'a pas été fermé : la mise à jour " + Version + " n'est pas installée. Elle vous sera reproposée.");
+                    if (i >= 12 * 3600) throw new Exception("Atet Studio n'a pas été fermé : la mise à jour " + Version + " n'est pas installée. Elle vous sera reproposée.");
                     Thread.Sleep(1000);
                 }
                 Thread.Sleep(1500);                                   // let the engine and the window release their files
