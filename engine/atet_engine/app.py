@@ -17,7 +17,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import claude_runner, config, environment, mcp_client, projects, security, settings
+from . import claude_runner, config, environment, mcp_client, projects, security, settings, updates
 from .jobs import ACTIVE, Jobs
 
 jobs = Jobs()
@@ -84,6 +84,29 @@ def app_info():
             "tools": {"claude": config.claude_bin(), "node": config.node_bin(), "connector": str(config.CONNECTOR)}}
 
 
+@app.get("/api/update")
+def update_check(force: bool = False):
+    """Is a newer version published on GitHub? (cached an hour unless force)"""
+    try:
+        return updates.check(force)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(502, f"vérification impossible : {e}")
+
+
+@app.post("/api/update")
+def update_start():
+    """Download the newer installer; it installs itself once Atet Studio is closed, then reopens it."""
+    try:
+        return updates.start()
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/update/status")
+def update_status():
+    return updates.status()
+
+
 @app.get("/api/settings")
 def get_settings():
     return settings.public()
@@ -103,7 +126,8 @@ def put_settings(body: dict = Body(...)):
                "sketchup_port": lambda v: isinstance(v, int) and 1024 <= v <= 65535,
                "machine_folder": _folder_or_empty, "cam_folder": _folder_or_empty,
                "cad_export_folder": _folder_or_empty, "cam2020_folder": _folder_or_empty,
-               "basecad_folder": _folder_or_empty}
+               "basecad_folder": _folder_or_empty,
+               "update_repo": lambda v: isinstance(v, str) and bool(re.match(r"^[\w.\-]+/[\w.\-]+$", v.strip()))}
     for k, v in body.items():
         if k not in allowed:
             raise HTTPException(400, f"réglage inconnu : {k}")

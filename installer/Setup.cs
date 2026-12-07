@@ -3,6 +3,9 @@
 //   AtetStudio-Setup.exe               window
 //   AtetStudio-Setup.exe /silent       no window (log in %TEMP%\AtetStudio-setup.log)
 //   AtetStudio-Setup.exe /uninstall    remove (add /silent for no window). Projects and settings are kept.
+//   AtetStudio-Setup.exe /update       started by the app after it downloaded this installer: waits for Atet Studio
+//                                      to close, installs over it without a window, then reopens it.
+// The version comes from the VERSION file, through the BuildInfo.cs that build.ps1 generates.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -19,14 +22,12 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Atet Studio - Installation")]
 [assembly: AssemblyProduct("Atet Studio")]
 [assembly: AssemblyCompany("Rayan AI Solutions")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
 
 namespace AtetStudioSetup
 {
     static class Core
     {
-        public const string Version = "0.1.0";
+        public const string Version = AtetBuild.BuildInfo.Version;
         public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtetStudio";
         static readonly string[] AppParts = { "engine", "ui", "connector", "runtime", "sketchup-plugin" };
 
@@ -130,6 +131,43 @@ namespace AtetStudioSetup
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
             log("Ajouté à Paramètres › Applications.");
+        }
+
+        /// <summary>/update: wait (up to 30 min) for the user to close Atet Studio, install, reopen it.</summary>
+        public static int Update()
+        {
+            StringBuilder sb = new StringBuilder();
+            Action<string> log = delegate (string l) { sb.AppendLine(DateTime.Now.ToString("HH:mm:ss ") + l); };
+            string logFile = Path.Combine(Path.GetTempPath(), "AtetStudio-update.log");
+            int code = 0;
+            try
+            {
+                log("Mise à jour vers " + Version + " : attente de la fermeture d'Atet Studio.");
+                for (int i = 0; AppRunning(); i++)
+                {
+                    if (i >= 1800) throw new Exception("Atet Studio n'a pas été fermé : la mise à jour " + Version + " n'est pas installée. Elle vous sera reproposée.");
+                    Thread.Sleep(1000);
+                }
+                Thread.Sleep(1500);                                   // let the engine and the window release their files
+                Exception last = null;
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    try { Install(File.Exists(DesktopLink), log); last = null; break; }
+                    catch (IOException e) { last = e; log("Fichiers encore utilisés, nouvel essai… (" + e.Message + ")"); Thread.Sleep(3000); }
+                    catch (UnauthorizedAccessException e) { last = e; log("Accès refusé, nouvel essai… (" + e.Message + ")"); Thread.Sleep(3000); }
+                }
+                if (last != null) throw last;
+                log("OK");
+                Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true });
+            }
+            catch (Exception e)
+            {
+                log("ERREUR : " + e);
+                code = 1;
+                MessageBox.Show("La mise à jour d'Atet Studio a échoué :\n" + e.Message + "\n\nDétails : " + logFile, "Atet Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            try { File.WriteAllText(logFile, sb.ToString(), Encoding.UTF8); } catch { }
+            return code;
         }
 
         static void Shortcut(string path)
@@ -268,7 +306,7 @@ namespace AtetStudioSetup
         [STAThread]
         static int Main(string[] args)
         {
-            bool silent = false;
+            bool silent = false, update = false;
             // AtetStudio-Uninstall.exe (this program built without the payload) always uninstalls
             bool uninstall = Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("Uninstall", StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (string a in args)
@@ -276,7 +314,9 @@ namespace AtetStudioSetup
                 string x = a.ToLowerInvariant().TrimStart('/', '-');
                 if (x == "silent" || x == "s") silent = true;
                 else if (x == "uninstall" || x == "u") uninstall = true;
+                else if (x == "update") update = true;
             }
+            if (update && !uninstall) return Core.Update();
             if (silent)
             {
                 StringBuilder sb = new StringBuilder();

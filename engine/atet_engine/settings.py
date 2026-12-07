@@ -27,6 +27,7 @@ DEFAULTS = {
     "cam2020_folder": "",           # the 2020 CAM folder (2020Cam.exe, Backup\ jobs); filled by the auto-detect
     "basecad_folder": "",           # the Base CAD folder (Bibliothèque, Exports); filled by the auto-detect
     "detected": None,               # last auto-detect scan (software found on this PC)
+    "update_repo": "mathew-endreson/CreativeStudio",  # GitHub repo whose Releases carry AtetStudio-Setup-<version>.exe
 }
 
 

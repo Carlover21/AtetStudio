@@ -13,13 +13,21 @@ param([switch]$SkipUi)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = '0.1.0'
+$version = (Get-Content (Join-Path $here 'VERSION') -Raw).Trim()   # the one version number (engine, launcher, installer)
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION must look like 1.2.3 (found '$version')" }
 $dist = Join-Path $here 'dist'
 $stage = Join-Path $env:TEMP 'atet-build\AtetStudio'          # short path: the runtime has deep folders
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 New-Item -ItemType Directory -Force $dist | Out-Null
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
+$buildInfo = Join-Path $env:TEMP 'atet-build\BuildInfo.cs'
+Set-Content -Encoding UTF8 $buildInfo @"
+[assembly: System.Reflection.AssemblyVersion("$version.0")]
+[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
+namespace AtetBuild { static class BuildInfo { public const string Version = "$version"; } }
+"@
+Write-Output "Version $version"
 
 function Copy-Tree([string]$from, [string]$to, [string[]]$skipDirs = @()) {
     $args = @($from, $to, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD', '__pycache__') + $skipDirs
@@ -41,7 +49,7 @@ Copy-Tree (Join-Path $here 'desktop\dist') "$stage\ui"
 Copy-Tree (Join-Path $here 'connector\server') "$stage\connector\server"
 Copy-Item (Join-Path $here 'connector\config.default.json') "$stage\connector"
 Copy-Tree (Join-Path $here 'sketchup-plugin') "$stage\sketchup-plugin"
-Copy-Item (Join-Path $here 'README.md') $stage
+Copy-Item (Join-Path $here 'README.md'), (Join-Path $here 'VERSION') $stage
 
 # runtimes: Python core (no tests, IDLE, Tk, pip bootstrap, user packages) + a clean install of the engine's packages
 $py = (& py -3.12 -c "import sys; print(sys.base_prefix)").Trim()
@@ -64,10 +72,10 @@ if ($LASTEXITCODE -ne 0) { throw 'the staged Python runtime is incomplete' }
 # 3. launcher + uninstaller
 $icon = Join-Path $here 'installer\app.ico'
 $refs = '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll'
-& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$stage\AtetStudio.exe" @refs (Join-Path $here 'installer\Launcher.cs')
+& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$stage\AtetStudio.exe" @refs (Join-Path $here 'installer\Launcher.cs') $buildInfo
 if ($LASTEXITCODE -ne 0) { throw 'launcher compile failed' }
 $setupRefs = $refs + '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/reference:Microsoft.CSharp.dll', '/reference:System.Core.dll'
-& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$stage\AtetStudio-Uninstall.exe" @setupRefs (Join-Path $here 'installer\Setup.cs')
+& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$stage\AtetStudio-Uninstall.exe" @setupRefs (Join-Path $here 'installer\Setup.cs') $buildInfo
 if ($LASTEXITCODE -ne 0) { throw 'uninstaller compile failed' }
 Write-Output 'OK  launcher'
 
@@ -100,6 +108,6 @@ try {
 Write-Output ("OK  payload {0:N0} MB" -f ((Get-Item $zip).Length / 1MB))
 
 $setup = Join-Path $dist "AtetStudio-Setup-$version.exe"
-& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$setup" @setupRefs "/resource:$zip,payload.zip" (Join-Path $here 'installer\Setup.cs')
+& $csc /nologo /target:winexe /codepage:65001 /optimize+ "/win32icon:$icon" "/out:$setup" @setupRefs "/resource:$zip,payload.zip" (Join-Path $here 'installer\Setup.cs') $buildInfo
 if ($LASTEXITCODE -ne 0) { throw 'installer compile failed' }
 Write-Output ("OK  {0} ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB))

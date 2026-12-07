@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errText, type AppInfo, type EnvCheck, type Job, type ProjectCard } from "./api";
+import { api, errText, type AppInfo, type EnvCheck, type Job, type ProjectCard, type UpdateInfo } from "./api";
 import { BrandMark, PRODUCT_NAME, tintFor } from "./brand";
 import { Icon, type IconName } from "./icons";
 import { isActive, JobsPage, useJobs, useOnJobEnd } from "./Jobs";
@@ -65,6 +65,10 @@ function NavItem({ href, icon, label, on, count }: { href: string; icon: IconNam
 /** The sidebar: the name, the five places, recent projects, the engine's state. */
 function Sidebar({ parts, jobs, info }: { parts: string[]; jobs: Job[]; info: AppInfo }) {
   const [projects, setProjects] = useState<ProjectCard[]>([]);
+  const [upd, setUpd] = useState<UpdateInfo | null>(null);
+  useEffect(() => {
+    api.updateCheck().then(setUpd).catch(() => {}); // offline or no release: no notice
+  }, []);
   const load = useCallback(() => {
     api.projects().then(setProjects).catch(() => {});
   }, []);
@@ -104,6 +108,12 @@ function Sidebar({ parts, jobs, info }: { parts: string[]; jobs: Job[]; info: Ap
         </>
       )}
       <div className="mt-auto p-3">
+        {upd?.newer && (
+          <a href="#/settings" className="press mb-2 flex items-center gap-2 rounded-[12px] bg-accent-soft px-3 py-2 text-[12px] font-medium text-ink hover:bg-hover">
+            <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-accent" aria-hidden="true" />
+            Mise à jour {upd.latest} disponible
+          </a>
+        )}
         <a href="#/settings" className="press flex items-center gap-2.5 rounded-[16px] px-3 py-2.5 hover:bg-hover">
           <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-white/[0.1] text-[12px] font-semibold text-ink">A</span>
           <span className="min-w-0 flex-1">

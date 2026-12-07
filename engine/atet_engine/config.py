@@ -13,11 +13,21 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Atet Studio"
-VERSION = "0.1.0"
 
 PKG = Path(__file__).resolve().parent                # atet_engine/
 ENGINE = PKG.parent                                  # engine/   (or <resources>/engine)
 STUDIO = ENGINE.parent                               # repo root (or <resources>)
+
+
+def _version() -> str:
+    """The one version number of the app: the VERSION file at the repo root, copied into the install by build.ps1."""
+    try:
+        return (STUDIO / "VERSION").read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        return "0.0.0"
+
+
+VERSION = _version()
 
 MODE = "dev"
 RESOURCES = None

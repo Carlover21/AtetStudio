@@ -93,9 +93,16 @@ export type Settings = {
   cam2020_folder: string;
   basecad_folder: string;
   detected: Detected | null;
+  update_repo: string;
   has_api_key: boolean;
   api_key_source: "settings" | "env" | null;
 };
+export type UpdateInfo = {
+  current: string; latest: string | null; newer: boolean; can_install: boolean; repo: string;
+  notes: string; published: string | null; page: string | null; message: string | null;
+  asset: { name: string; size: number } | null;
+};
+export type UpdateStatus = { state: "idle" | "downloading" | "ready" | "error"; done: number; total: number; version: string | null; error: string | null };
 export type Atelier = {
   cadLayers: { contour: string; label: string; drill_v: string; drill_v_through: string; drill_h: string };
   allowedCadLayers: string[];
@@ -156,6 +163,9 @@ const q = (s: string) => encodeURIComponent(s);
 
 export const api = {
   app: () => req<AppInfo>("/api/app"),
+  updateCheck: (force = false) => req<UpdateInfo>(`/api/update${force ? "?force=true" : ""}`),
+  updateStart: () => req<UpdateStatus>("/api/update", { method: "POST" }),
+  updateStatus: () => req<UpdateStatus>("/api/update/status"),
   settings: () => req<Settings>("/api/settings"),
   saveSettings: (patch: Partial<Omit<Settings, "has_api_key" | "api_key_source" | "detected">>) => req<Settings>("/api/settings", json("PUT", patch)),
   setApiKey: (key: string) => req<Settings>("/api/settings/apikey", json("POST", { key })),

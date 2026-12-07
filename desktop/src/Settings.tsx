@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, errText, type AppInfo, type Atelier, type Settings as SettingsT } from "./api";
+import { api, errText, type AppInfo, type Atelier, type Settings as SettingsT, type UpdateInfo, type UpdateStatus } from "./api";
 import { PRODUCT_NAME } from "./brand";
 import { useDevMode } from "./devmode";
 import Setup from "./Setup";
@@ -171,6 +171,86 @@ function DetectRow({ s, onDone }: { s: SettingsT; onDone: (x: SettingsT) => void
   );
 }
 
+const mb = (n: number) => `${(n / 1048576).toFixed(0)} Mo`;
+
+/** Updates: the latest GitHub release of the update repo, and the download that installs it once the app is closed. */
+function UpdateRows({ s, onSaved }: { s: SettingsT; onSaved: (x: SettingsT) => void }) {
+  const [u, setU] = useState<UpdateInfo | null>(null);
+  const [st, setSt] = useState<UpdateStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [repo, setRepo] = useState(s.update_repo);
+  const check = (force: boolean) => {
+    setBusy(true);
+    setErr(null);
+    api.updateCheck(force).then(setU).catch((e) => setErr(errText(e))).finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    check(false);
+    api.updateStatus().then((x) => x.state !== "idle" && setSt(x)).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // follow the download
+  useEffect(() => {
+    if (st?.state !== "downloading") return;
+    const id = setInterval(() => api.updateStatus().then(setSt).catch(() => {}), 1000);
+    return () => clearInterval(id);
+  }, [st?.state]);
+  const install = () => {
+    setErr(null);
+    api.updateStart().then(setSt).catch((e) => setErr(errText(e)));
+  };
+  const saveRepo = () =>
+    api.saveSettings({ update_repo: repo.trim() }).then((x) => (onSaved(x), check(true))).catch((e) => setErr(errText(e)));
+
+  return (
+    <>
+      <Row label="Mises à jour" hint="Les nouvelles versions publiées sur GitHub. Vos projets et réglages sont conservés.">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 text-[12.5px]">
+          {u && !u.newer && !u.message && <Status tone="ok">Atet Studio est à jour (v{u.current}).</Status>}
+          {u?.message && <div className="text-ink-3">{u.message}</div>}
+          {u?.newer && (
+            <div className="space-y-1.5">
+              <div>
+                <span className="font-semibold">Version {u.latest} disponible</span>
+                <span className="ml-2 text-ink-3">vous avez la {u.current}{u.asset ? ` · ${mb(u.asset.size)}` : ""}</span>
+              </div>
+              {u.notes && <pre className="tc max-h-[160px] overflow-auto rounded-[8px] bg-well p-2.5 text-[11.5px] leading-[1.6] whitespace-pre-wrap text-ink-2">{u.notes}</pre>}
+              {!u.can_install && <div className="text-ink-3">Mode développement : la mise à jour s'installe seulement dans l'application installée.</div>}
+            </div>
+          )}
+          {st?.state === "downloading" && (
+            <div className="space-y-1">
+              <div className="text-ink-2">Téléchargement de la {st.version}… {st.total ? `${Math.floor((100 * st.done) / st.total)} %` : mb(st.done)}</div>
+              <div className="h-[6px] overflow-hidden rounded-full bg-well"><div className="h-full bg-accent" style={{ width: `${st.total ? (100 * st.done) / st.total : 0}%` }} /></div>
+            </div>
+          )}
+          {st?.state === "ready" && (
+            <Status tone="ok">La {st.version} est prête : fermez Atet Studio, elle s'installe et l'application se rouvre toute seule (environ 1 minute).</Status>
+          )}
+          {st?.state === "error" && <span className="text-[12px] text-red-600">Mise à jour impossible : {st.error}</span>}
+          {err && <span className="text-[12px] text-red-600">{err}</span>}
+          <div className="flex items-center gap-2">
+            {u?.newer && u.can_install && u.asset && st?.state !== "ready" && (
+              <Button small variant="primary" onClick={install} disabled={st?.state === "downloading"}>
+                {st?.state === "downloading" ? "Téléchargement…" : `Installer la ${u.latest}`}
+              </Button>
+            )}
+            <Button small icon="refresh" onClick={() => check(true)} disabled={busy}>
+              {busy ? "Recherche…" : "Rechercher les mises à jour"}
+            </Button>
+          </div>
+        </div>
+      </Row>
+      <Row label="Source des mises à jour" hint="Le dépôt GitHub dont les « Releases » portent l'installateur AtetStudio-Setup-<version>.exe.">
+        <div className="flex items-center gap-2">
+          <input className={cx(field, "w-[300px] font-mono text-[12px]")} value={repo} onChange={(e) => setRepo(e.target.value)} />
+          {repo.trim() !== s.update_repo && <Button small onClick={saveRepo}>Enregistrer</Button>}
+        </div>
+      </Row>
+    </>
+  );
+}
+
 export default function Settings({ info, reloadApp }: { info: AppInfo; reloadApp: () => void }) {
   const [s, setS] = useState<SettingsT | null>(null);
   const [at, setAt] = useState<Atelier | null>(null);
@@ -330,6 +410,7 @@ export default function Settings({ info, reloadApp }: { info: AppInfo; reloadApp
             </span>
             {info.mode === "dev" && <span className="ml-2 text-[12px] text-ink-4">développement</span>}
           </Row>
+          {s && <UpdateRows s={s} onSaved={setS} />}
           <Row label="Mode développeur" hint="Affiche les chemins de fichiers et les détails techniques.">
             <Toggle on={dev} onChange={setDev} label="Mode développeur" />
           </Row>
