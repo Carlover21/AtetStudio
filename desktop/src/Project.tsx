@@ -226,7 +226,8 @@ function CamSendCard({ slug }: { slug: string }) {
   );
 }
 
-function GoProdCard({ slug }: { slug: string }) {
+/** A card that makes one of the project's PDF dossiers (validation, GO PROD) and opens it. */
+function DossierCard({ title, hint, label, make }: { title: string; hint: string; label: string; make: () => Promise<{ text: string; pdf: string | null }> }) {
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<{ text: string; pdf: string | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -235,7 +236,7 @@ function GoProdCard({ slug }: { slug: string }) {
     setErr(null);
     setOut(null);
     try {
-      setOut(await api.goProd(slug));
+      setOut(await make());
     } catch (e) {
       setErr(errText(e)); // e.g. « Il manque releve.json / implantation.json : … », shown as is
     } finally {
@@ -246,8 +247,8 @@ function GoProdCard({ slug }: { slug: string }) {
     <Card className="overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-5 py-3">
         <div className="text-[13px]">
-          <span className="font-semibold">GO PROD</span>
-          <span className="ml-2 text-ink-3">débit, consommation, plans de montage et DXF des pièces, dans le dossier Production</span>
+          <span className="font-semibold">{title}</span>
+          <span className="ml-2 text-ink-3">{hint}</span>
         </div>
         <div className="flex shrink-0 gap-1.5">
           {out?.pdf && (
@@ -256,7 +257,7 @@ function GoProdCard({ slug }: { slug: string }) {
             </Button>
           )}
           <Button small variant="primary" onClick={run} disabled={busy}>
-            {busy ? "Préparation…" : "Préparer le GO PROD"}
+            {busy ? "Préparation…" : label}
           </Button>
         </div>
       </div>
@@ -454,7 +455,10 @@ export default function Project({ slug, jobs }: { slug: string; jobs: Job[]; ope
               </div>
             )}
           </Card>
-          <GoProdCard slug={slug} />
+          <DossierCard title="Dossier de validation" label="Préparer le dossier de validation" make={() => api.validation(slug)}
+            hint="récap client, plan, élévations, composition et page de signature, dans le dossier Validation" />
+          <DossierCard title="GO PROD" label="Préparer le GO PROD" make={() => api.goProd(slug)}
+            hint="débit, consommation, plans de montage et DXF des pièces, dans le dossier Production" />
           <CamSendCard slug={slug} />
           {form != null && (
             <CabinetForm

@@ -527,15 +527,28 @@ def cam_send(slug: str, body: dict = Body(default={})):
         raise
 
 
+def _first_pdf(text):
+    """The PDF path a dossier tool reports on its first line ("<title> : <path>.pdf"), or None."""
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    m = re.match(r"^[^:]*:\s*(.+?)\s*$", first)
+    return m.group(1) if m and m.group(1).lower().endswith(".pdf") else None
+
+
+@app.post("/api/projects/{slug}/validation")
+def validation(slug: str):
+    """Client validation dossier (step 5): recap, plan, elevations, composition and signature page into the Validation folder.
+    Uses the recap saved in validation.json; fields not filled in print as « à compléter »."""
+    projects.path(slug)
+    text = mcp_client.call("validation_dossier", {"project": slug}, timeout=300)
+    return {"text": text, "pdf": _first_pdf(text)}
+
+
 @app.post("/api/projects/{slug}/go-prod")
 def go_prod(slug: str):
     """GO PROD (step 6): cut list, consumption, assembly drawings and per-part DXF into the project's Production folder."""
     projects.path(slug)
     text = mcp_client.call("production_dossier", {"project": slug}, timeout=300)
-    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    m = re.match(r"^\s*GO PROD\b[^:]*:\s*(.+?)\s*$", first)
-    pdf = m.group(1) if m and m.group(1).lower().endswith(".pdf") else None
-    return {"text": text, "pdf": pdf}
+    return {"text": text, "pdf": _first_pdf(text)}
 
 
 # ------------------------------------------------------------------ 2020 library

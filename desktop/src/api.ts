@@ -191,6 +191,7 @@ export const api = {
   programs: (folder = "") => req<Program[]>(`/api/machine/programs${folder ? `?folder=${q(folder)}` : ""}`),
   send: (path: string, overwrite = false) => req<{ text: string }>("/api/machine/send", json("POST", { path, overwrite })),
   camSend: (slug: string, overwrite = false) => req<{ text: string }>(`/api/projects/${slug}/cam-send`, json("POST", { overwrite })),
+  validation: (slug: string) => req<{ text: string; pdf: string | null }>(`/api/projects/${slug}/validation`, { method: "POST" }),
   goProd: (slug: string) => req<{ text: string; pdf: string | null }>(`/api/projects/${slug}/go-prod`, { method: "POST" }),
   libraryStatus: () => req<LibraryStatus>("/api/library/status"),
   libraryRefresh: () => req<{ text: string }>("/api/library/refresh", { method: "POST" }),
