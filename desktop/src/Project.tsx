@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errText, TYPE_DEFAULTS, TYPE_LABEL, when, type Cabinet, type CabinetSpec, type CabinetType, type Job, type LayerCheck, type ProjectDetail } from "./api";
 import { isActive, useOnJobEnd } from "./Jobs";
 import { KitchenBuilder } from "./Kitchen";
+import { Kitchen3D } from "./Kitchen3D";
 import { ReleveCard } from "./Releve";
 import { Button, Card, cx, ErrorNote, field, Loading, Status, Toolbar } from "./ui";
 
@@ -225,6 +226,54 @@ function CamSendCard({ slug }: { slug: string }) {
   );
 }
 
+function GoProdCard({ slug }: { slug: string }) {
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<{ text: string; pdf: string | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    setOut(null);
+    try {
+      setOut(await api.goProd(slug));
+    } catch (e) {
+      setErr(errText(e)); // e.g. « Il manque releve.json / implantation.json : … », shown as is
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center justify-between gap-3 px-5 py-3">
+        <div className="text-[13px]">
+          <span className="font-semibold">GO PROD</span>
+          <span className="ml-2 text-ink-3">débit, consommation, plans de montage et DXF des pièces, dans le dossier Production</span>
+        </div>
+        <div className="flex shrink-0 gap-1.5">
+          {out?.pdf && (
+            <Button small onClick={() => api.open(out.pdf!).catch((e) => setErr(errText(e)))}>
+              Ouvrir le PDF
+            </Button>
+          )}
+          <Button small variant="primary" onClick={run} disabled={busy}>
+            {busy ? "Préparation…" : "Préparer le GO PROD"}
+          </Button>
+        </div>
+      </div>
+      {err && (
+        <div className="px-5 pb-3">
+          <ErrorNote>{err}</ErrorNote>
+        </div>
+      )}
+      {out && (
+        <div className="border-t border-line px-5 py-3">
+          <pre className="tc max-h-[220px] overflow-auto text-[11.5px] leading-[1.6] whitespace-pre-wrap text-ink-2">{out.text}</pre>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function Project({ slug, jobs }: { slug: string; jobs: Job[]; openJob: (id: number) => void }) {
   const [d, setD] = useState<ProjectDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -233,10 +282,12 @@ export default function Project({ slug, jobs }: { slug: string; jobs: Job[]; ope
   const [out, setOut] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, LayerCheck>>({});
   const [showKitchen, setShowKitchen] = useState(false);
+  const [show3d, setShow3d] = useState<boolean | null>(null); // null = default: open when the project has cabinets
   const load = useCallback(() => api.project(slug).then(setD).catch((e) => setErr(errText(e))), [slug]);
   useEffect(() => {
     setD(null);
     setForm(null);
+    setShow3d(null);
     setOut(null);
     load();
   }, [load]);
@@ -325,6 +376,22 @@ export default function Project({ slug, jobs }: { slug: string; jobs: Job[]; ope
             </Card>
           )}
           <Card className="overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-5 py-3">
+              <div className="text-[13px]">
+                <span className="font-semibold">Vue 3D</span>
+                <span className="ml-2 text-ink-3">la cuisine du plan, glissez pour tourner</span>
+              </div>
+              <Button small variant="ghost" onClick={() => setShow3d(!(show3d ?? cabs.length > 0))}>
+                {show3d ?? cabs.length > 0 ? "Masquer" : "Afficher"}
+              </Button>
+            </div>
+            {(show3d ?? cabs.length > 0) && (
+              <div className="border-t border-line px-5 py-3">
+                <Kitchen3D slug={slug} cabinets={cabs} version={d.project.updated} />
+              </div>
+            )}
+          </Card>
+          <Card className="overflow-hidden">
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="text-[14px] font-semibold">Meubles</h2>
               <Button small variant="primary" icon="plus" onClick={() => setForm("new")} disabled={!!running}>
@@ -387,6 +454,7 @@ export default function Project({ slug, jobs }: { slug: string; jobs: Job[]; ope
               </div>
             )}
           </Card>
+          <GoProdCard slug={slug} />
           <CamSendCard slug={slug} />
           {form != null && (
             <CabinetForm

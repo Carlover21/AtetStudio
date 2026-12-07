@@ -527,6 +527,17 @@ def cam_send(slug: str, body: dict = Body(default={})):
         raise
 
 
+@app.post("/api/projects/{slug}/go-prod")
+def go_prod(slug: str):
+    """GO PROD (step 6): cut list, consumption, assembly drawings and per-part DXF into the project's Production folder."""
+    projects.path(slug)
+    text = mcp_client.call("production_dossier", {"project": slug}, timeout=300)
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    m = re.match(r"^\s*GO PROD\b[^:]*:\s*(.+?)\s*$", first)
+    pdf = m.group(1) if m and m.group(1).lower().endswith(".pdf") else None
+    return {"text": text, "pdf": pdf}
+
+
 # ------------------------------------------------------------------ 2020 library
 
 @app.get("/api/library/status")
