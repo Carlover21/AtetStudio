@@ -9,7 +9,7 @@
 # The token is read from GITHUB_TOKEN only; it is never stored. -Repo defaults to the app's update source.
 param(
     [string]$Notes = '',
-    [string]$Repo = 'mathew-endreson/CreativeStudio'
+    [string]$Repo = 'Carlover21/AtetStudio'
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
